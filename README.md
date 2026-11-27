@@ -139,6 +139,40 @@ Decoder: the docs use the DiffVAE (`ltx-2.5-video-vae-bf16`), which fits a 12 GB
 reference it gave the same matte quality (MAE 0.0118 vs 0.0121) at ~30 % less time and enables Full HD on
 12 GB. *Automatic* uses it below 40 GB VRAM.
 
+## After Effects panel
+
+Key layers without leaving After Effects (2023 and newer, tested in AE 2027). The panel drives the
+installed AlphaGen Studio on the same PC – set that up first (`setup.bat`, models).
+
+1. Close After Effects and run **`after_effects\install.bat`** – no admin rights, installs for the
+   current user. It installs the **signed** panel (`AlphaGenStudio-AE.zxp`), so it works on managed PCs
+   without developer mode.
+2. In AE: **Window → Extensions → AlphaGen Studio**.
+3. Select one or more video layers → **Key selected layer**. Several layers run one after another.
+
+| Result in the comp | What the panel does |
+|---|---|
+| **Luma matte → Track Matte** (default) | adds a hidden matte layer above, sets *Track Matte → Luma* – the original keeps its effects |
+| Keyed clip with alpha | adds a ProRes 4444 clip (green/blue spill cleaned) above and hides the original |
+
+- Only the frames the layer actually shows are computed (trimmed layer = shorter job), aligned frame by
+  frame, including stretched layers. Time-remapped layers use the whole clip.
+- **⚡ Quick test** – Turbo on ~2 s around the time indicator (~1 min).
+- Same **Automatic / Simple / Expert** settings and speed profiles as the app. Changing the matte
+  refinement and pressing *Key* again only re-exports (seconds) – the model result is cached.
+- Keying the same layer again replaces the previous result instead of stacking layers.
+- Results go to an `AlphaGen` folder next to the saved project.
+
+- Before keying, the panel shows an estimated time (learned from previous jobs on this PC) and
+  marks layers whose result is already computed. Selecting a result layer works on its original.
+- Tested in AE 2027: trimmed, 200 % stretched and edited (3-shot) layers – keyed result vs. original
+  differs by 0.3 % inside the subject (codec only), cuts split cleanly; cancel stops all processes.
+
+The package is signed with a self-signed certificate (valid until 2036; CEP accepts self-signed
+signatures). Developers: `install.bat dev` installs the unsigned `panel\` folder (needs PlayerDebugMode);
+`build_zxp.ps1` re-signs after changes (needs Adobe's `ZXPSignCmd.exe` in `after_effects\tools\`;
+version 4.1.103 crashes when time-stamping, so the script signs without a timestamp).
+
 ## Command line
 
 ```bat

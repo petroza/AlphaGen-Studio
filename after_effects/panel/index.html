@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>AlphaGen Studio</title>
+<style>
+  :root {
+    --bg: #1d1f22; --panel: #26292d; --panel2: #2e3237; --line: #3a3f45;
+    --text: #e8eaed; --dim: #9aa1a9; --accent: #2bb8e8; --accent-dark: #1d8fb7;
+    --ok: #4cc38a; --warn: #f0b54a; --err: #ef6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text);
+    font: 12px/1.45 "Segoe UI", system-ui, sans-serif; }
+  body { padding: 10px 10px 16px; overflow-x: hidden; }
+  h1 { font-size: 14px; margin: 0; font-weight: 600; letter-spacing: .2px; }
+  .top { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--dim); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.err { background: var(--err); }
+  #envText { color: var(--dim); font-size: 11px; flex: 1; text-align: right; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; margin-bottom: 8px; }
+  .label { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; margin-bottom: 6px; }
+  #layerBox .name { font-weight: 600; word-break: break-all; }
+  #layerBox .meta { color: var(--dim); font-size: 11px; }
+  #layerBox .bad { color: var(--warn); }
+  .seg { display: flex; background: var(--panel2); border-radius: 5px; padding: 2px; gap: 2px; }
+  .seg button { flex: 1; background: none; border: 0; color: var(--dim); padding: 6px 2px; border-radius: 4px;
+    font: inherit; cursor: pointer; white-space: nowrap; }
+  .seg button:hover { color: var(--text); }
+  .seg button.on { background: var(--accent); color: #06222e; font-weight: 600; }
+  .hint { color: var(--dim); font-size: 11px; margin-top: 6px; }
+  .radio { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; cursor: pointer; }
+  .radio input { margin: 2px 0 0; accent-color: var(--accent); }
+  .radio small { display: block; color: var(--dim); }
+  details { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
+  summary { padding: 8px 10px; cursor: pointer; font-weight: 600; list-style: none; user-select: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::before { content: "▸"; display: inline-block; width: 14px; color: var(--accent); transition: transform .15s; }
+  details[open] > summary::before { transform: rotate(90deg); }
+  details > .body { padding: 2px 10px 10px; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: center; margin: 7px 0 2px; }
+  .row > span { cursor: help; }
+  .row output { color: var(--accent); font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
+  .row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .field { display: grid; grid-template-columns: 1fr 1.2fr; gap: 8px; align-items: center; margin: 6px 0; }
+  .field > span { cursor: help; }
+  select, input[type=number], input[type=text] { width: 100%; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; font: inherit; }
+  .check { display: flex; gap: 7px; align-items: center; margin: 6px 0; cursor: pointer; }
+  .check input { accent-color: var(--accent); margin: 0; }
+  .btn { width: 100%; border: 0; border-radius: 5px; padding: 9px; font: inherit; font-weight: 600; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: #06222e; font-size: 13px; }
+  .btn.primary:hover { background: #4cc6ef; }
+  .btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .small { padding: 3px 8px; font-size: 11px; width: auto; font-weight: 400; }
+  #progress { display: none; }
+  .bar { height: 6px; background: var(--panel2); border-radius: 3px; overflow: hidden; margin: 6px 0 4px; }
+  .bar > div { height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+  #stage { font-weight: 600; }
+  #detail { color: var(--dim); font-size: 11px; }
+  #log { max-height: 150px; overflow: auto; font: 11px/1.4 Consolas, monospace; color: var(--dim);
+    white-space: pre-wrap; word-break: break-word; }
+  #log .ERROR { color: var(--err); } #log .WARNING { color: var(--warn); } #log .OK { color: var(--ok); }
+  .msg { padding: 7px 9px; border-radius: 5px; margin-bottom: 8px; font-size: 11.5px; display: none; }
+  .msg.ok { background: rgba(76,195,138,.13); border: 1px solid rgba(76,195,138,.35); }
+  .msg.err { background: rgba(239,107,107,.12); border: 1px solid rgba(239,107,107,.35); }
+  .msg.info { background: rgba(43,184,232,.1); border: 1px solid rgba(43,184,232,.3); }
+  .hide { display: none !important; }
+  .fmts .check { margin: 4px 0; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <span class="dot" id="envDot"></span><h1>AlphaGen Studio</h1>
+    <span id="envText">checking…</span>
+  </div>
+
+  <div class="msg" id="msg"></div>
+
+  <div class="card" id="layerBox">
+    <div class="label">Layer</div>
+    <div id="layerInfo" class="meta">Select a video layer in the composition.</div>
+  </div>
+
+  <div class="card">
+    <div class="label">Settings</div>
+    <div class="seg" id="modeSeg">
+      <button data-v="auto" title="The app picks everything. Choose speed and result only.">Automatic</button>
+      <button data-v="simple" title="Speed, result and the most useful edge adjustments.">Simple</button>
+      <button data-v="expert" title="Every setting (hover over a name for an explanation).">Expert</button>
+    </div>
+    <div class="label" style="margin-top:10px">Speed</div>
+    <div class="seg" id="profileSeg">
+      <button data-v="turbo">Turbo</button>
+      <button data-v="fast">Fast ★</button>
+      <button data-v="normal">Normal</button>
+      <button data-v="high">High</button>
+    </div>
+    <div class="hint" id="profileHint"></div>
+
+    <div class="label" style="margin-top:10px">Result in the comp</div>
+    <label class="radio" title="A grayscale matte layer is placed above and set as Track Matte → Luma. Recommended.">
+      <input type="radio" name="kind" value="luma" checked>
+      <span>Luma matte → Track Matte<small>matte layer above, original keeps its effects</small></span></label>
+    <label class="radio" title="A ProRes 4444 clip with alpha replaces the layer (the original is hidden).">
+      <input type="radio" name="kind" value="rgba">
+      <span>Keyed clip with alpha<small>ProRes 4444, original layer hidden</small></span></label>
+  </div>
+
+  <details id="secMatte" class="adv-simple">
+    <summary title="Real image operations on the model output. Changing them later re-exports in seconds – no recompute.">Matte refinement</summary>
+    <div class="body" id="matteBody"></div>
+  </details>
+
+  <details id="secColor" class="adv-expert">
+    <summary title="Color of semi-transparent edge pixels. Only for “Keyed clip with alpha” and extra color outputs.">Edge color fringe</summary>
+    <div class="body">
+      <div class="field"><span title="Affects only semi-transparent edge pixels. Green/blue only for green/blue screen shots.">Despill</span>
+        <select id="despill">
+          <option value="auto">Automatic (detect green/blue screen)</option>
+          <option value="off">Keep colors</option>
+          <option value="edge">Remove original background color</option>
+          <option value="green">Remove green spill</option>
+          <option value="blue">Remove blue spill</option>
+        </select></div>
+      <div id="despillRow"></div>
+    </div>
+  </details>
+
+  <details id="secRes" class="adv-expert">
+    <summary>Resolution &amp; segments</summary>
+    <div class="body">
+      <div class="field"><span title="Resolution the model computes the matte at. The result always matches the clip; lower = faster.">Compute resolution</span>
+        <select id="longSide">
+          <option value="">From speed profile</option>
+          <option value="0">Full (up to 1920×1088)</option>
+          <option value="1280">1280 px</option>
+          <option value="960">960 px</option>
+          <option value="768">768 px</option>
+          <option value="512">512 px</option>
+        </select></div>
+      <div class="field"><span title="Longer segment = fewer transitions but more VRAM. The model handles at most 145 frames (8n+1).">Frames per segment</span>
+        <select id="segment">
+          <option value="">Automatic (by GPU)</option>
+          <option>33</option><option>49</option><option>65</option><option>81</option><option>97</option><option>121</option>
+        </select></div>
+      <div class="field"><span title="Frames blended where two segments meet, so the matte doesn't jump.">Segment overlap</span>
+        <select id="overlap">
+          <option value="">From speed profile</option>
+          <option>0</option><option>8</option><option>16</option><option>24</option>
+        </select></div>
+      <label class="check" title="Edited footage: every shot is processed separately so a segment never mixes two shots.">
+        <input type="checkbox" id="sceneCuts" checked> Split at scene cuts</label>
+    </div>
+  </details>
+
+  <details id="secCompute" class="adv-expert">
+    <summary>Compute &amp; memory</summary>
+    <div class="body">
+      <div class="field"><span title="GPU used to compute the matte.">GPU</span><select id="gpu"></select></div>
+      <div class="field"><span title="Shrinks the model weights (22B parameters) to fit in VRAM. Virtually the same quality.">Quantization</span>
+        <select id="quantization">
+          <option value="auto">Automatic</option><option value="none">None (most VRAM)</option>
+          <option value="fp8-cast">FP8 – half the memory</option><option value="fp8-scaled-mm">FP8 fast (H100+)</option>
+        </select></div>
+      <div class="field"><span title="If the model doesn't fit in VRAM, its layers are streamed in from RAM or disk.">Model offload</span>
+        <select id="offload">
+          <option value="auto">Automatic</option><option value="none">Fully in VRAM</option>
+          <option value="cpu">RAM → GPU</option><option value="disk">Disk (slowest)</option>
+        </select></div>
+      <div class="field"><span title="Turns the model output into pixels. Lightweight allows Full HD even on a 12 GB card.">Decoder (VAE)</span>
+        <select id="vae">
+          <option value="auto">Automatic</option><option value="diffvae">Accurate (more VRAM)</option><option value="conv">Lightweight</option>
+        </select></div>
+      <div class="field"><span title="Same number = same result. Another number = another take, if the matte fails.">Seed</span>
+        <input type="number" id="seed" value="1234" min="0"></div>
+    </div>
+  </details>
+
+  <details id="secOut" class="adv-expert">
+    <summary>Extra outputs</summary>
+    <div class="body">
+      <div class="hint" style="margin:0 0 4px">Written to the output folder next to the result; not imported.</div>
+      <div class="fmts" id="fmts"></div>
+      <div class="field"><span title="PNG and ProRes. EXR is always premultiplied.">Alpha type</span>
+        <select id="alphaMode"><option value="straight">Straight</option><option value="premultiplied">Premultiplied</option></select></div>
+      <div class="field"><span title="Empty = “AlphaGen” folder next to the saved project (or the app's output folder).">Output folder</span>
+        <input type="text" id="outDir" placeholder="next to the project"></div>
+    </div>
+  </details>
+
+  <button class="btn primary" id="runBtn" title="Computes the matte for the selected layer(s). Several layers run one after another.">Key selected layer</button>
+  <div class="btns">
+    <button class="btn ghost" id="quickBtn" title="Turbo on ~2 seconds around the current time indicator (~1 min). Shows what the model picks as the subject.">⚡ Quick test (2 s)</button>
+    <button class="btn ghost" id="cancelBtn" disabled>Cancel</button>
+  </div>
+
+  <div class="card" id="progress" style="margin-top:8px">
+    <div id="stage">Starting…</div>
+    <div class="bar"><div id="barFill"></div></div>
+    <div id="detail"></div>
+  </div>
+
+  <details id="secLog" style="margin-top:8px">
+    <summary>Log</summary>
+    <div class="body"><div id="log"></div>
+      <div style="display:flex; gap:6px; margin-top:6px">
+        <button class="btn ghost small" id="openOut">Open output folder</button>
+        <button class="btn ghost small" id="openApp" title="Opens the AlphaGen Studio app – model download, batch queue, detailed preview.">Open app</button>
+        <button class="btn ghost small" id="locate" title="Folder where AlphaGen Studio is installed (with start.bat).">AlphaGen folder…</button>
+      </div>
+    </div>
+  </details>
+
+  <script src="main.js"></script>
+</body>
+</html>

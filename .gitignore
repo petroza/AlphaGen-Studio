@@ -13,3 +13,8 @@ tests/data/
 tests/_fake_worker_runs.txt
 *.part
 *.part.json
+
+# After Effects panel: signing certificate + Adobe signing tool (not redistributed)
+after_effects/cert/
+after_effects/tools/
+

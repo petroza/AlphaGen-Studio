@@ -401,8 +401,8 @@ class Engine:
             L.log("INFO", f"Detected a {kind} screen behind the subject – removing {kind} spill from the edges.")
             if not set(js.export.formats) & {"prores4444", "rgba_png", "rgba_exr"}:
                 L.log("WARNING", f"Tip: the luma matte keeps the original RGB, so the {kind} fringe stays visible when "
-                                 "you composite the source in After Effects – also export ProRes 4444 with alpha "
-                                 "(it contains the cleaned colors).")
+                                 "you composite the source in After Effects – use ProRes 4444 with alpha instead "
+                                 "(in the AE panel: “Keyed clip with alpha”) – it contains the cleaned colors.")
             return dc_replace(js.matte, despill=kind, despill_strength=1.0)
         return js.matte
 
