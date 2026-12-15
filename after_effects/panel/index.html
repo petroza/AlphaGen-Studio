@@ -92,6 +92,14 @@
       <button data-v="simple" title="Speed, result and the most useful edge adjustments.">Simple</button>
       <button data-v="expert" title="Every setting (hover over a name for an explanation).">Expert</button>
     </div>
+    <div class="label" style="margin-top:10px">Engine</div>
+    <div class="seg" id="engineSeg">
+      <button data-v="alphagen" title="Best for flying, backlit hair, smoke and sheer fabric. Finds the subject by itself. Companies with USD 10M+ revenue need a paid license from Lightricks.">AlphaGen</button>
+      <button data-v="sam3" title="About 5× faster, solid subject without holes, calmer edges. Keys what you name. No license fee or revenue limit (SAM License).">SAM 3.1</button>
+    </div>
+    <div class="hint" id="engineHint"></div>
+    <div class="field" id="promptRow"><span title="In English. Several things separated by commas, e.g. person, guitar – use it when something held in the hand is missing.">What to key</span>
+      <input type="text" id="prompt" placeholder="person"></div>
     <div class="label" style="margin-top:10px">Speed</div>
     <div class="seg" id="profileSeg">
       <button data-v="turbo">Turbo</button>
@@ -152,6 +160,8 @@
           <option value="">From speed profile</option>
           <option>0</option><option>8</option><option>16</option><option>24</option>
         </select></div>
+      <div class="field" id="samEdgeRow"><span title="How far from the outline the hair is searched (px at 1280). Wider = more flying hair, but feet or hands may dissolve.">Hair / edge band</span>
+        <input type="number" id="samEdge" min="6" max="80" value="22"></div>
       <label class="check" title="Edited footage: every shot is processed separately so a segment never mixes two shots.">
         <input type="checkbox" id="sceneCuts" checked> Split at scene cuts</label>
     </div>

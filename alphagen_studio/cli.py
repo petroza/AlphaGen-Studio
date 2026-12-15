@@ -19,7 +19,7 @@ from .engine import Engine, JobListener, JobSettings
 from .export import FORMAT_LABELS
 from .gpu import list_gpus, ram_info, recommend
 from .logging_setup import setup_logging
-from .models import ModelManager
+from .models import ENGINES, ModelManager
 from .segmentation import compute_geometry, plan_segments
 from .video_io import probe
 
@@ -86,7 +86,7 @@ def _apply_overrides(js: JobSettings, o: dict) -> None:
     from .postprocess import MatteSettings
 
     for k in ("long_side", "segment_frames", "overlap", "seed", "quantization", "offload", "vae",
-              "auto_despill", "scene_cuts"):
+              "auto_despill", "scene_cuts", "engine", "sam_prompt", "sam_edge"):
         if k in o and o[k] is not None:
             setattr(js, k, o[k])
     names = {f.name for f in fields(MatteSettings)}
@@ -113,11 +113,29 @@ def cmd_info(s: AppSettings) -> int:
     out = {
         "version": __version__, "ram_free_gb": round(avail, 1), "ram_total_gb": round(total, 1),
         "gpus": [{"index": g.index, "label": g.label(), "total_gb": round(g.total_gb, 1)} for g in gpus],
+        "engines": {e: {"label": n, "ok": mm.all_present(e) and (e != "sam3" or s.sam_deps_path().exists())}
+                    for e, n in ENGINES.items()},
         "models_ok": mm.all_present(), "missing": [m["label"] for m in mm.status() if not m["size_ok"]],
         "env_ok": bool(env.get("ok")), "ffmpeg": bool(s.ffmpeg_path()),
         "profiles": [{"key": p.key, "name": p.name, "description": p.description} for p in PROFILES], "formats": FORMAT_LABELS, "output_dir": s.output_dir,
     }
     print("@@AGE " + json.dumps({"ev": "info", **out}, ensure_ascii=False), flush=True)
+    return 0
+
+
+def cmd_download_sam(s: AppSettings) -> int:
+    mm = ModelManager(s)
+    last = [0.0]
+
+    def show(key, done, total, speed):
+        if time.time() - last[0] > 2 or done == total:
+            last[0] = time.time()
+            print(f"   {key}: {done / 1e6:.0f} / {total / 1e6:.0f} MB, {speed / 1e6:.0f} MB/s", flush=True)
+
+    for f in mm.missing("sam3"):
+        print(f"Downloading {f.label} ({f.size / 1e6:.0f} MB) ...", flush=True)
+        mm.download(f, None, show)
+    print("SAM 3.1 + ViTMatte: ready")
     return 0
 
 
@@ -127,7 +145,7 @@ def cmd_estimate(s: AppSettings, a) -> int:
     from .profiles import apply_profile
 
     info = probe(a.input, s.ffprobe_path())
-    js = JobSettings(in_frame=a.in_frame, out_frame=a.out, gpu_index=a.gpu)
+    js = JobSettings(in_frame=a.in_frame, out_frame=a.out, gpu_index=a.gpu, engine=a.engine, sam_prompt=a.prompt)
     g = {x.index: x for x in list_gpus()}.get(a.gpu)
     apply_profile(js, a.profile or "fast", info.width, info.height, g, ram_info()[1])
     if a.settings_json:
@@ -165,10 +183,10 @@ def cmd_check(s: AppSettings) -> int:
     env = check_environment(s.ltx_python_path())
     print("LTX env:", json.dumps(env, ensure_ascii=False))
     mm = ModelManager(s)
-    for st in mm.status():
+    for st in mm.status("sam3") + mm.status():
         flag = "OK " if st["size_ok"] else ("PART" if st["partial"] else "MISSING")
         print(f"Model  : [{flag}] {st['label']}  ({st['expected'] / 1024**3:.2f} GB)  {st['path']}")
-    return 0 if env.get("ok") and mm.all_present() and gpus else 1
+    return 0 if env.get("ok") and (mm.all_present() or mm.all_present("sam3")) and gpus else 1
 
 
 def cmd_plan(s: AppSettings, a) -> int:
@@ -188,7 +206,7 @@ def cmd_plan(s: AppSettings, a) -> int:
 def cmd_run(s: AppSettings, a) -> int:
     js = JobSettings(in_frame=a.in_frame, out_frame=a.out, long_side=a.long_side, segment_frames=a.segment,
                      overlap=a.overlap, seed=a.seed, gpu_index=a.gpu, quantization=a.quantization, offload=a.offload,
-                     output_dir=a.output or "", vae=a.vae, base_name=a.base_name or "")
+                     output_dir=a.output or "", vae=a.vae, engine=a.engine, sam_prompt=a.prompt, base_name=a.base_name or "")
     js.export.formats = [f.strip() for f in a.formats.split(",") if f.strip()]
     bad = [f for f in js.export.formats if f not in FORMAT_LABELS]
     if bad:
@@ -251,6 +269,9 @@ def cmd_queue(s: AppSettings) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    for st in (sys.stdout, sys.stderr):  # české Windows: cp1250 neumí ≤, →
+        if hasattr(st, "reconfigure"):
+            st.reconfigure(encoding="utf-8", errors="replace")
     setup_logging()
     s = AppSettings.load()
     s.ensure_dirs()
@@ -258,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="Check FFmpeg, GPU, inference environment and models")
     sub.add_parser("queue", help="Run the saved job queue (from the GUI) without a window")
+    sub.add_parser("download-sam", help="Download SAM 3.1 + ViTMatte (2 GB, no account)")
     sub.add_parser("info", help="Machine-readable environment summary (JSON)")
     for name in ("plan", "run", "estimate"):
         sp = sub.add_parser(name)
@@ -269,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--overlap", type=int, default=16)
         if name in ("run", "estimate"):
             sp.add_argument("--gpu", type=int, default=0)
+            sp.add_argument("--engine", choices=list(ENGINES), default="alphagen")
+            sp.add_argument("--prompt", default="person", help="what to key (sam3 engine), comma separated")
             sp.add_argument("--settings-json", default="", help="JSON file with overrides applied after --profile")
             sp.add_argument("--profile", choices=["turbo", "fast", "normal", "high"], default=None,
                             help="speed profile like the GUI Automatic mode (overrides long-side/segment/overlap)")
@@ -285,6 +309,8 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.cmd == "check":
         return cmd_check(s)
+    if a.cmd == "download-sam":
+        return cmd_download_sam(s)
     if a.cmd == "info":
         return cmd_info(s)
     if a.cmd == "queue":

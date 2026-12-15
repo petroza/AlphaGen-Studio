@@ -258,8 +258,10 @@ class MainWindow(QMainWindow):
         self.bottom.append_log("INFO", f"RAM: {total:.0f} GB ({avail:.0f} GB free)")
         threading.Thread(target=lambda: self.sig_env.emit(check_environment(self.settings.ltx_python_path())),
                          daemon=True).start()
+        sam_ok = self.models.all_present("sam3")
+        self.bottom.append_log("INFO", f"SAM 3.1 + ViTMatte models: {'OK' if sam_ok else 'not downloaded'}")
         missing = self.models.missing()
-        if missing:
+        if missing and not sam_ok:
             self.bottom.append_log("WARNING", f"{len(missing)} model file(s) missing "
                                               f"({self.models.total_missing_bytes() / 1024**3:.1f} GB).")
 
@@ -269,12 +271,12 @@ class MainWindow(QMainWindow):
                                            f"CUDA {env.get('cuda')}, ltx_pipelines ✔, GPU {env.get('gpus')}")
         else:
             self.bottom.append_log("ERROR", f"Inference environment not ready: {env}")
-        if self.models.missing() and not getattr(self, "_asked_models", False):
+        if self.models.missing() and self.models.missing("sam3") and not getattr(self, "_asked_models", False):
             self._asked_models = True
             r = QMessageBox.question(
                 self, "AlphaGen Models",
-                "The official LTX-2.5 AlphaGen model files are missing (~67.5 GB from Hugging Face).\n"
-                "Open the Model Manager and download them?")
+                "No models are downloaded yet. SAM 3.1 + ViTMatte needs 2 GB and no account,\n"
+                "AlphaGen needs ~67.5 GB and a Hugging Face token.\n\nOpen the Model Manager?")
             if r == QMessageBox.Yes:
                 self.open_models()
 
@@ -283,6 +285,14 @@ class MainWindow(QMainWindow):
         dlg.exec()
         self.engine.models = ModelManager(self.settings)
         self.models = self.engine.models
+        self._prefer_ready_engine()
+
+    def _prefer_ready_engine(self) -> None:
+        """Stažený jen jeden engine → rovnou ho vybrat (grafik nic nenastavuje)."""
+        sp = self.settings_panel
+        other = "sam3" if sp.engine == "alphagen" else "alphagen"
+        if self.models.missing(sp.engine) and self.models.all_present(other):
+            sp.set_engine(other)
 
     def _poll_memory(self) -> None:
         idx = self.settings_panel.gpu_index()
@@ -356,6 +366,7 @@ class MainWindow(QMainWindow):
             in_frame=a, out_frame=b + 1, long_side=sp.resolution.currentData() or 0,
             segment_frames=sp.seg_len.value(), overlap=sp.overlap.value(), seed=sp.seed.value(),
             gpu_index=sp.gpu_index(), quantization=sp.quant.currentData(), offload=sp.offload.currentData(),
+            engine=sp.engine, sam_prompt=sp.prompt.text().strip() or "person", sam_edge=sp.sam_edge.value(),
             vae=sp.vae.currentData(), auto_despill=sp.mode == "auto",
             scene_cuts=sp.mode != "expert" or sp.scene_cuts.isChecked(),
             matte=sp.matte_settings(), export=sp.export_settings(), output_dir=sp.output_dir(),
@@ -385,7 +396,9 @@ class MainWindow(QMainWindow):
         n = min(49, self.info.nb_frames)
         f = self.preview.frame
         a = max(0, min(self.info.nb_frames - n, f - n // 2))
-        js = JobSettings(in_frame=a, out_frame=a + n, gpu_index=self.settings_panel.gpu_index(),
+        sp = self.settings_panel
+        js = JobSettings(in_frame=a, out_frame=a + n, gpu_index=sp.gpu_index(), engine=sp.engine,
+                         sam_prompt=sp.prompt.text().strip() or "person", sam_edge=sp.sam_edge.value(),
                          output_dir=str(Path(self.settings.cache_dir) / "quick_test"), base_name="quick_test")
         g = next((x for x in self.gpus if x.index == js.gpu_index), None)
         apply_profile(js, "turbo", self.info.width, self.info.height, g, self.ram_total)
@@ -406,7 +419,7 @@ class MainWindow(QMainWindow):
         if not js.export.formats:
             QMessageBox.warning(self, APP_NAME, "Select at least one export format.")
             return
-        if not export_only and self.models.missing():
+        if not export_only and self.models.missing(js.engine):
             r = QMessageBox.question(self, APP_NAME, "Model files are missing. Open the Model Manager?")
             if r == QMessageBox.Yes:
                 self.open_models()
@@ -538,7 +551,8 @@ class MainWindow(QMainWindow):
         if not self.queue.next_waiting():
             QMessageBox.information(self, APP_NAME, "No waiting jobs in the queue.")
             return
-        if self.models.missing():
+        if any(self.models.missing((i.settings or {}).get("engine", "alphagen"))
+               for i in self.queue.items if i.status == "waiting"):
             QMessageBox.warning(self, APP_NAME, "Model files are missing – open the Model Manager first.")
             return
         self.preview.stop()
@@ -599,6 +613,7 @@ class MainWindow(QMainWindow):
     def _restore_ui(self) -> None:
         ui = self.settings.extra.get("ui", {})
         self.settings_panel.restore(ui.get("settings", {}))
+        self._prefer_ready_engine()
         geo = ui.get("geometry")
         if geo:
             self.restoreGeometry(QByteArray.fromHex(geo.encode()))

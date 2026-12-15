@@ -39,6 +39,13 @@ MODES = [
     ("simple", "Simple", "Speed plus a few basic edge adjustments."),
     ("expert", "Expert", "All compute, matte and export parameters."),
 ]
+# Engine: (klíč, tlačítko, popis)
+ENGINES = [
+    ("alphagen", "AlphaGen", "Best for flying, backlit hair, smoke and sheer fabric. Finds the subject by itself. "
+     "Companies with USD 10M+ revenue need a paid license from Lightricks."),
+    ("sam3", "SAM 3.1 + ViTMatte", "About 5× faster, solid subject without holes, calmer edges. Keys what you name below. "
+     "No license fee or revenue limit (SAM License)."),
+]
 RESOLUTIONS = [("Full (up to 1920×1088)", 0), ("1280 px", 1280), ("1024 px", 1024),
                ("960 px", 960), ("768 px", 768), ("640 px", 640), ("512 px", 512)]
 # Rychlostní profily: (klíč, název, max. delší strana masky (0 = plné), překryv úseků, proti blikání, popis)
@@ -102,6 +109,21 @@ class SettingsPanel(QWidget):
 
         # --- Přepínač režimu --------------------------------------------
         self.mode_buttons = self._button_bar(lay, [(k, n, t) for k, n, t in MODES], self.set_mode)
+
+        # --- Engine ---------------------------------------------------------
+        self.engine = "alphagen"
+        self.g_engine = QGroupBox("Engine")
+        ev = QVBoxLayout(self.g_engine)
+        self.engine_buttons = self._button_bar(ev, ENGINES, self.set_engine)
+        self.engine_desc = dim_label("")
+        ev.addWidget(self.engine_desc)
+        self.prompt = QLineEdit("person")
+        self.prompt.setPlaceholderText("person")
+        self.prompt.editingFinished.connect(self._plan_changed)
+        self.row_prompt = self._row(ev, "What to key", self.prompt,
+                                    "In English. Several things separated by commas, e.g. “person, guitar” – "
+                                    "use it when something held in the hand is missing.")
+        lay.addWidget(self.g_engine)
 
         # --- Rychlost (profily) -------------------------------------------
         self.g_profile = QGroupBox("Speed")
@@ -181,6 +203,14 @@ class SettingsPanel(QWidget):
         self.overlap.valueChanged.connect(self._manual_changed)
         self.row_overlap = self._row(v, "Segment overlap", self.overlap,
                                      "Frames blended where two segments meet, so the matte doesn't jump.")
+        self.sam_edge = QSpinBox()
+        self.sam_edge.setRange(6, 80)
+        self.sam_edge.setValue(22)
+        self.sam_edge.setSuffix(" px")
+        self.sam_edge.valueChanged.connect(self._plan_changed)
+        self.row_sam_edge = self._row(v, "Hair / edge band", self.sam_edge,
+                                      "How far from the subject's outline the hair is searched (at 1280 px). "
+                                      "Wider = more flying hair, but feet or hands may dissolve.")
         self.scene_cuts = QCheckBox("Split at scene cuts")
         self.scene_cuts.setChecked(True)
         self.scene_cuts.setToolTip("Edited footage: detects hard cuts and processes every shot separately, so a "
@@ -286,6 +316,7 @@ class SettingsPanel(QWidget):
         self.vae.currentIndexChanged.connect(self._plan_changed)
         self._gpu_changed()
         self.set_profile(DEFAULT_PROFILE)
+        self.set_engine("alphagen")
         self.set_mode("auto")
 
     # ------------------------------------------------------------------
@@ -328,6 +359,8 @@ class SettingsPanel(QWidget):
 
     def max_segment(self) -> int:
         """Nejdelší úsek, který se na zvolené kartě vejde (ověřené limity, viz gpu.recommend)."""
+        if self.engine == "sam3":
+            return 121
         plan = self._recommended
         if not (plan and plan.feasible and plan.recommended_segment):
             return 121
@@ -337,16 +370,28 @@ class SettingsPanel(QWidget):
         return plan.recommended_segment
 
     # ------------------------------------------------------------------
+    def set_engine(self, key: str) -> None:
+        self.engine = key if key in dict((k, 1) for k, _, _ in ENGINES) else "alphagen"
+        for k, b in self.engine_buttons.items():
+            b.setChecked(k == self.engine)
+        self.engine_desc.setText(next(d for k, _, d in ENGINES if k == self.engine))
+        self.set_mode(self.mode)
+        if self.mode != "auto":
+            self.set_profile(self.profile)
+
     def set_mode(self, mode: str) -> None:
         self.mode = mode
+        sam = self.engine == "sam3"
+        self.row_prompt.setVisible(sam)
         for k, b in self.mode_buttons.items():
             b.setChecked(k == mode)
         auto, simple, expert = mode == "auto", mode == "simple", mode == "expert"
         self.g_auto.setVisible(auto)
         self.g_model.setVisible(expert or len(self.gpus) > 1)
         for r in (self.row_quant, self.row_offload, self.row_vae, self.row_seed):
-            r.setVisible(expert)
-        self.gpu_note.setVisible(expert)
+            r.setVisible(expert and not sam)
+        self.row_sam_edge.setVisible(sam)
+        self.gpu_note.setVisible(expert and not sam)
         self.g_res.setVisible(expert)
         self.plan_label.setVisible(not auto)
         self.g_matte.setVisible(not auto)
@@ -370,7 +415,7 @@ class SettingsPanel(QWidget):
         _, name, cap, ov, tf, desc = PROFILES[PROFILE_KEYS.index(key)]
         self.profile_desc.setText(desc)
         plan = self._recommended
-        if plan and plan.recommended_long_side and plan.recommended_long_side < 1920:
+        if self.engine != "sam3" and plan and plan.recommended_long_side and plan.recommended_long_side < 1920:
             cap = min(cap or plan.recommended_long_side, plan.recommended_long_side)
         self._loading = True
         try:
@@ -477,6 +522,8 @@ class SettingsPanel(QWidget):
         self.planChanged.emit()
 
     def resolved_vae(self) -> str:
+        if self.engine == "sam3":
+            return "sam3"
         v = self.vae.currentData()
         if v != "auto":
             return v
@@ -498,6 +545,7 @@ class SettingsPanel(QWidget):
         g = self.current_gpu()
         plan = self._recommended
         name = PROFILES[PROFILE_KEYS.index(self.profile)][1] if self.profile in PROFILE_KEYS else "Custom"
+        sam = self.engine == "sam3"
         lines = [
             f"<b>Speed:</b> {name}",
             f"<b>Matte:</b> {geo.work_w}×{geo.work_h}"
@@ -506,7 +554,7 @@ class SettingsPanel(QWidget):
             f"<b>Compute:</b> {len(segs)} segment(s) of ≤{self.seg_len.value()} frames"
             + (", transitions smoothly blended" if self.overlap.value() and len(segs) > 1 else ""),
             f"<b>GPU:</b> {g.name if g else 'not found'}"
-            + (f" – {'model streamed from RAM' if plan.offload != 'none' else 'model fully in VRAM'}, "
+            + (" – SAM 3.1 + ViTMatte" if sam else f" – {'model streamed from RAM' if plan.offload != 'none' else 'model fully in VRAM'}, "
                f"{'full bf16 precision' if not plan.quantization else 'FP8 precision'}, "
                f"{'lightweight' if self.resolved_vae() == 'conv' else 'accurate'} decoder" if plan else ""),
             "<b>Refinement:</b> edge anti-flicker only – otherwise the exact model output",
@@ -514,7 +562,7 @@ class SettingsPanel(QWidget):
         from ..gpu import ram_info
 
         avail, total = ram_info()
-        if plan and plan.offload != "none" and total:
+        if not sam and plan and plan.offload != "none" and total:
             if avail < 32:
                 lines.append(f"<span style='color:#f2c14e'><b>RAM:</b> only {avail:.0f} GB free – the model will "
                              "stream from disk (slower). Close heavy applications.</span>")
@@ -555,7 +603,8 @@ class SettingsPanel(QWidget):
         return self.out_dir.text().strip() or self.app_settings.output_dir
 
     def state(self) -> dict:
-        return {"defaults_version": DEFAULTS_VERSION, "mode": self.mode, "profile": self.profile, "resolution": self.resolution.currentIndex(),
+        return {"defaults_version": DEFAULTS_VERSION, "mode": self.mode, "profile": self.profile,
+                "engine": self.engine, "prompt": self.prompt.text(), "sam_edge": self.sam_edge.value(), "resolution": self.resolution.currentIndex(),
                 "seg": self.seg_len.value(), "overlap": self.overlap.value(), "seed": self.seed.value(),
                 "scene_cuts": self.scene_cuts.isChecked(),
                 "quant": self.quant.currentIndex(), "offload": self.offload.currentIndex(),
@@ -578,6 +627,9 @@ class SettingsPanel(QWidget):
             if st.get("out_dir") and Path(st["out_dir"]).anchor:
                 self.out_dir.setText(st["out_dir"])
             self.profile = DEFAULT_PROFILE if fresh else st.get("profile", DEFAULT_PROFILE)
+            self.prompt.setText(st.get("prompt") or "person")
+            self.sam_edge.setValue(int(st.get("sam_edge", 22)))
+            self.set_engine(st.get("engine", "alphagen"))
             mode = "auto" if fresh else st.get("mode", "auto")
             if mode == "expert":  # ruční hodnoty obnovujeme jen v režimu Expert
                 self.set_mode("expert")

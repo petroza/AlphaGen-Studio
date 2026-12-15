@@ -18,3 +18,9 @@ tests/_fake_worker_runs.txt
 after_effects/cert/
 after_effects/tools/
 
+
+# Local installer output folder (may contain private files)
+NEW/
+
+# Third-party code fetched by setup.bat
+vendor/

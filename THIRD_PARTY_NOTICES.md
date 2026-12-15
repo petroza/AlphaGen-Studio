@@ -79,3 +79,18 @@ LTX, LTX-2 and Lightricks are trademarks of Lightricks Ltd. Gemma is a trademark
 GeForce and RTX are trademarks of NVIDIA Corporation. ProRes is a trademark of Apple Inc. Getty Images is a
 trademark of Getty Images. AlphaGen Studio is an independent project and is **not affiliated with or
 endorsed by** Lightricks, Google, NVIDIA, Apple or Getty Images.
+
+## SAM 3.1 + ViTMatte engine (optional second engine)
+
+Not redistributed in this repository – `setup.bat` / the app download them from their sources.
+
+| Component | Author | License | Source |
+|---|---|---|---|
+| SAM 3 code (commit `e2ff460`) | Meta Platforms | [SAM License](licenses/SAM-License.txt) | https://github.com/facebookresearch/sam3 |
+| SAM 3.1 weights (fp16 repack) | Meta Platforms, repack by Comfy-Org | [SAM License](licenses/SAM-License.txt) | https://huggingface.co/Comfy-Org/sam3.1 |
+| ViTMatte base (Composition-1k) | Yao et al., HUST | Apache 2.0 | https://huggingface.co/hustvl/vitmatte-base-composition-1k |
+| timm, ftfy, wcwidth, regex, psutil, pycocotools, setuptools | respective authors | Apache 2.0 / MIT / BSD | PyPI |
+
+The SAM License is royalty-free and contains no revenue threshold. It forbids, among other things, uses related to
+military or warfare purposes, weapons, nuclear applications and espionage, forbids reverse engineering, and includes an
+indemnification clause. Meta may change the terms. This is a summary, not legal advice – read the full text.

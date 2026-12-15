@@ -40,7 +40,8 @@ class ModelFile:
 
     @property
     def subdir(self) -> str:
-        return "ltx-2.5" if self.repo == BASE_REPO else "alpha-gen"
+        return {BASE_REPO: "ltx-2.5", ALPHA_REPO: "alpha-gen", SAM_REPO: "sam3", VIT_REPO: "vitmatte"}.get(
+            self.repo, "other")
 
     def url(self) -> str:
         return f"{HF}/{self.repo}/resolve/main/{self.path_in_repo}"
@@ -73,6 +74,20 @@ OPTIONAL: list[ModelFile] = [
 ]
 
 
+# Druhý engine „SAM 3.1 + ViTMatte“ – volně stažitelné, bez HF účtu a bez limitu obratu (SAM License / Apache 2.0)
+SAM_REPO = "Comfy-Org/sam3.1"  # nezměněné váhy facebook/sam3.1 v bf16/fp16 + kopie SAM License
+VIT_REPO = "hustvl/vitmatte-base-composition-1k"
+SAM3: list[ModelFile] = [
+    ModelFile("sam3_checkpoint", SAM_REPO, "checkpoints/sam3.1_multiplex_fp16.safetensors",
+              "SAM 3.1 multiplex (fp16)", 1_745_546_848,
+              "9ba99c92703c2e8b4f47de2d34a539bb8e18923049e238b780d70dbe6368eb03"),
+    ModelFile("vitmatte", VIT_REPO, "pytorch_model.bin", "ViTMatte base", 386_836_309,
+              "b2521bcc4b719fb24611c39605b6642162fd7502e69b3cc846506ca921757b41"),
+    ModelFile("vitmatte_config", VIT_REPO, "config.json", "ViTMatte config", 783),
+]
+ENGINES = {"alphagen": "AlphaGen (LTX-2.5)", "sam3": "SAM 3.1 + ViTMatte"}
+
+
 class ModelError(RuntimeError):
     pass
 
@@ -82,6 +97,7 @@ class ModelManager:
         self.settings = settings
         self.files = [ModelFile(**asdict(f)) for f in REQUIRED]
         self.optional = [ModelFile(**asdict(f)) for f in OPTIONAL]
+        self.sam_files = [ModelFile(**asdict(f)) for f in SAM3]
         self._load_manifest_cache()
 
     def has_conv_vae(self) -> bool:
@@ -101,6 +117,13 @@ class ModelManager:
         if f.key in self.overrides:
             return Path(self.overrides[f.key])
         return Path(self.settings.models_dir) / f.subdir / f.path_in_repo
+
+    def files_for(self, engine: str) -> list[ModelFile]:
+        return self.sam_files if engine == "sam3" else self.files
+
+    def sam_paths(self) -> dict[str, str]:
+        return {"sam_checkpoint": str(self.path_for(self.sam_files[0])),
+                "vitmatte_dir": str(self.path_for(self.sam_files[1]).parent)}
 
     def paths(self) -> dict[str, str]:
         return {f.key: str(self.path_for(f)) for f in self.files}
@@ -143,9 +166,9 @@ class ModelManager:
         MANIFEST_CACHE.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
     # ------------------------------------------------------------------
-    def status(self) -> list[dict]:
+    def status(self, engine: str = "alphagen") -> list[dict]:
         out = []
-        for f in self.files:
+        for f in self.files_for(engine):
             p = self.path_for(f)
             exists = p.exists()
             size = p.stat().st_size if exists else 0
@@ -158,23 +181,23 @@ class ModelManager:
             })
         return out
 
-    def missing(self) -> list[ModelFile]:
-        st = {s["key"]: s for s in self.status()}
-        return [f for f in self.files if not st[f.key]["size_ok"]]
+    def missing(self, engine: str = "alphagen") -> list[ModelFile]:
+        st = {s["key"]: s for s in self.status(engine)}
+        return [f for f in self.files_for(engine) if not st[f.key]["size_ok"]]
 
-    def all_present(self) -> bool:
-        return not self.missing()
+    def all_present(self, engine: str = "alphagen") -> bool:
+        return not self.missing(engine)
 
-    def total_missing_bytes(self) -> int:
-        st = {s["key"]: s for s in self.status()}
-        return sum(max(0, f.size - st[f.key]["partial"]) for f in self.missing())
+    def total_missing_bytes(self, engine: str = "alphagen") -> int:
+        st = {s["key"]: s for s in self.status(engine)}
+        return sum(max(0, f.size - st[f.key]["partial"]) for f in self.missing(engine))
 
     # ------------------------------------------------------------------
     def find_existing(self, folder: str | Path) -> dict[str, str]:
         """Prohledá složku (např. starší stažení) a převezme nalezené soubory."""
         found = {}
         folder = Path(folder)
-        names = {f.filename: f for f in self.files}
+        names = {f.filename: f for f in (*self.files, self.sam_files[0])}
         for p in folder.rglob("*.safetensors"):
             f = names.get(p.name)
             if f and (f.size == 0 or p.stat().st_size == f.size):
@@ -209,7 +232,7 @@ class ModelManager:
 
         Jedno spojení na CDN Hugging Face bývá omezené na jednotky MB/s, souběžné bloky to obchází.
         Pokud server Range neumí, spadne na jednoduché stažení."""
-        if connections <= 1 or not f.size:
+        if connections <= 1 or f.size < 1024 * 1024:
             return self._download_single(f, token, progress, cancel)
         import requests
         from concurrent.futures import ThreadPoolExecutor
@@ -319,6 +342,10 @@ class ModelManager:
         dest = self.path_for(f)
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_name(dest.name + ".part")
+        state = dest.with_name(dest.name + ".part.json")
+        if f.size < 1024 * 1024 or state.exists():  # zbytek po paralelním stahování je předalokovaný (nuly)
+            part.unlink(missing_ok=True)
+            state.unlink(missing_ok=True)
         have = part.stat().st_size if part.exists() else 0
         headers = {"User-Agent": "AlphaGenStudio/1.0"}
         if token:

@@ -23,8 +23,8 @@ person is never re-generated.
 
 1. **Download** this repository (green *Code* button → *Download ZIP*, unzip e.g. to `D:\AlphaGen Studio`)
    or `git clone https://github.com/petroza/AlphaGen-Studio.git`.
-2. Install **Python** and **Git** if you don't have them (see Requirements), then run **`setup.bat`** (one time, ~10 min, downloads ~8 GB of Python/PyTorch/CUDA libraries).
-3. Run **`start.bat`**. On first start the app offers to download the models (~67 GB, one time):
+2. Install **Python** and **Git** if you don't have them (see Requirements), then run **`INSTALL.bat`** (everything incl. the SAM 3.1 models and the After Effects panel) or just **`setup.bat`** (one time, ~10 min, downloads ~8 GB of Python/PyTorch/CUDA libraries).
+3. Run **`start.bat`**. SAM 3.1 works right away. For the AlphaGen engine download its models (~67 GB, one time):
    - log in at [huggingface.co](https://huggingface.co), open
      [Lightricks/LTX-2.5](https://huggingface.co/Lightricks/LTX-2.5) and
      [Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen)
@@ -42,6 +42,22 @@ The app starts in **Automatic** mode with the recommended **Fast ★** speed and
 Nothing else needs to be set – the app detects your GPU and RAM and picks safe settings.
 
 ---
+
+## Two engines
+
+| | **AlphaGen** (LTX-2.5) | **SAM 3.1 + ViTMatte** |
+|---|---|---|
+| Best for | flying and backlit hair, held props without naming them | solid people without holes, groups, calm edges |
+| Subject | found by the model itself | what you type: `person`, `person, guitar` … |
+| Speed (49 frames, RTX 4070 Ti) | ~88–136 s | **~22 s** (1280 px), ~26 s (Full HD) |
+| Peak VRAM | 4.5–9 GB + model streamed from RAM | ~5.5–6.6 GB |
+| Download | ~67.5 GB, Hugging Face account | **2 GB, no account** |
+| License of the models | paid for companies with USD 10M+ revenue | free incl. commercial use, no revenue limit; no military use ([SAM License](licenses/SAM-License.txt)) |
+| Error vs. known matte¹ | 5.8 | **2.9** |
+
+¹ Mean absolute alpha error × 1000 on one 49-frame clip with a known matte (green-screen subject placed over a wall),
+AlphaGen *Fast*. One clip only; smoke and veils were not tested. *Limits of SAM:* single flying strands merge, and things
+held in the hand must be named. Switch the engine in *Settings → Engine* (app and After Effects panel).
 
 ## What it does
 

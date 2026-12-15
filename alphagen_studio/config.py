@@ -55,6 +55,12 @@ class AppSettings:
             return Path(self.ltx_python)
         return Path(self.ltx_repo) / ".venv" / "Scripts" / "python.exe"
 
+    def sam_repo_path(self) -> Path:
+        return APP_ROOT / "vendor" / "sam3"
+
+    def sam_deps_path(self) -> Path:
+        return APP_ROOT / "vendor" / "sam3_deps"
+
     def ffmpeg_path(self) -> str:
         return self.ffmpeg or find_tool("ffmpeg")
 

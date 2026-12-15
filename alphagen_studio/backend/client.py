@@ -21,6 +21,7 @@ from ..video_io import CREATE_NO_WINDOW
 
 log = get_logger("backend")
 WORKER_SCRIPT = Path(__file__).with_name("worker_main.py")
+SAM_WORKER_SCRIPT = Path(__file__).with_name("sam_worker_main.py")
 PROTO = "@@AG "
 _TQDM_RE = re.compile(r"\r|\x1b\[[0-9;]*[A-Za-z]")
 # Neškodný šum knihoven při ukončení/importu (OpenImageIO nanobind, colour-science bez matplotlib)

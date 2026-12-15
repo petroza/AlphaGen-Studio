@@ -36,13 +36,17 @@
     normal: 'Full resolution (up to Full HD). Finest hair and motion blur.',
     high: 'Full resolution, longer blending and stronger edge anti-flicker.'
   };
+  var ENGINE_HINT = {
+    alphagen: 'Finest flying hair, smoke, sheer fabric. Slower.',
+    sam3: 'About 5× faster, solid subject, calm edges. Free for commercial use.'
+  };
   var PROFILE_TEMPORAL = { turbo: 0.3, fast: 0.3, normal: 0.3, high: 0.5 };
   var EXTRA_FORMATS = { preview: 'Preview MP4 (QC)', matte_png: 'Alpha matte – PNG 16-bit', matte_mov: 'Alpha matte – ProRes 422 HQ',
     rgba_png: 'PNG sequence RGBA', rgba_exr: 'EXR sequence RGBA', prores4444: 'ProRes 4444 with alpha', matte_h264: 'Luma matte – H.264' };
 
   var state = load();
   function load() {
-    var d = { mode: 'auto', profile: 'fast', kind: 'luma', matte: {}, touched: {}, despill: 'auto', despill_strength: 1,
+    var d = { mode: 'auto', profile: 'fast', engine: 'alphagen', prompt: 'person', samEdge: 22, kind: 'luma', matte: {}, touched: {}, despill: 'auto', despill_strength: 1,
       edge_refine: false, invert: false, longSide: '', segment: '', overlap: '', sceneCuts: true, gpu: 0,
       quantization: 'auto', offload: 'auto', vae: 'auto', seed: 1234, extra: [], alphaMode: 'straight', outDir: '', root: '' };
     try { var s = JSON.parse(localStorage.getItem(STORE) || '{}'); for (var k in s) d[k] = s[k]; } catch (e) { /* první spuštění */ }
@@ -242,6 +246,12 @@
       });
     });
     $('profileHint').textContent = PROFILE_HINT[state.profile] || '';
+    setSeg('engineSeg', state.engine, function (v) { state.engine = v; save(); applyMode(); });
+    $('engineHint').textContent = ENGINE_HINT[state.engine] || '';
+    var sam = state.engine === 'sam3';
+    $('promptRow').classList.toggle('hide', !sam);
+    $('samEdgeRow').classList.toggle('hide', !sam);
+    ['quantization', 'offload', 'vae', 'seed'].forEach(function (id) { $(id).parentNode.classList.toggle('hide', sam); });
     var simple = state.mode !== 'auto', expert = state.mode === 'expert';
     Array.prototype.forEach.call(document.querySelectorAll('.adv-simple'), function (e) { e.classList.toggle('hide', !simple); });
     Array.prototype.forEach.call(document.querySelectorAll('.adv-expert'), function (e) { e.classList.toggle('hide', !expert); });
@@ -257,6 +267,10 @@
     });
     $('seed').value = state.seed;
     $('seed').onchange = function () { state.seed = parseInt($('seed').value, 10) || 0; save(); };
+    $('prompt').value = state.prompt;
+    $('prompt').onchange = function () { state.prompt = $('prompt').value.trim() || 'person'; $('prompt').value = state.prompt; save(); };
+    $('samEdge').value = state.samEdge;
+    $('samEdge').onchange = function () { state.samEdge = Math.max(6, Math.min(80, parseInt($('samEdge').value, 10) || 22)); $('samEdge').value = state.samEdge; save(); };
     $('outDir').value = state.outDir;
     $('outDir').onchange = function () { state.outDir = $('outDir').value.trim(); save(); };
     $('sceneCuts').checked = state.sceneCuts;
@@ -307,7 +321,7 @@
     var cfg = path.join(os.tmpdir(), 'alphagen_ae_est_' + process.pid + '.json');
     fs.writeFileSync(cfg, JSON.stringify(overrides(false)), 'utf8');
     var res = null;
-    runCli(['estimate', l.file, '--in', String(l.inFrame), '--out', String(l.outFrame), '--profile', state.profile,
+    runCli(['estimate', l.file, '--engine', state.engine, '--prompt', state.prompt, '--in', String(l.inFrame), '--out', String(l.outFrame), '--profile', state.profile,
       '--settings-json', cfg, '--gpu', String(state.mode === 'expert' ? state.gpu : 0)], function (ev) { if (ev.ev === 'estimate') res = ev; }, null, true)
       .then(function () {
         estBusy = false;
@@ -332,8 +346,14 @@
   }
 
   // ------------------------------------------------------------------ úloha
+  function engineOk(e) {
+    if (!INFO) return false;
+    return INFO.engines ? !!(INFO.engines[e] && INFO.engines[e].ok) : e === 'alphagen' && INFO.models_ok;
+  }
+
   function overrides(quick) {
-    var o = { seed: state.seed };
+    var o = { seed: state.seed, engine: state.engine, sam_prompt: state.prompt };
+    if (state.engine === 'sam3' && state.mode === 'expert') o.sam_edge = state.samEdge;
     if (quick) return o;
     if (state.mode !== 'auto') {
       o.matte = {};
@@ -382,14 +402,14 @@
     var cfg = path.join(os.tmpdir(), 'alphagen_ae_' + process.pid + '.json');
     fs.writeFileSync(cfg, JSON.stringify(overrides(quick)), 'utf8');
     var base = safeName(l.item) + '_L' + l.layerId + (quick ? '_quick' : '') + '_' + stamp();
-    var args = ['run', l.file, '--in', String(a), '--out', String(b), '--profile', quick ? 'turbo' : state.profile,
+    var args = ['run', l.file, '--engine', state.engine, '--prompt', state.prompt, '--in', String(a), '--out', String(b), '--profile', quick ? 'turbo' : state.profile,
       '--formats', formats.join(','), '--output', dir, '--base-name', base, '--json-events', '--settings-json', cfg,
       '--gpu', String(state.mode === 'expert' ? state.gpu : 0)];
     var prefix = count > 1 ? '[' + (idx + 1) + '/' + count + '] ' : '';
     $('stage').textContent = prefix + (quick ? 'Quick test – ' : '') + l.name;
     $('detail').textContent = (b - a) + ' frames';
     $('barFill').style.width = '0%';
-    log('▶ ' + l.name + ' – frames ' + a + '–' + (b - 1) + (quick ? ' (quick test, Turbo)' : ' (' + state.profile + ')'));
+    log('▶ ' + l.name + ' – frames ' + a + '–' + (b - 1) + (quick ? ' (quick test, Turbo, ' : ' (' + state.profile + ', ') + (state.engine === 'sam3' ? 'SAM 3.1: ' + state.prompt : 'AlphaGen') + ')');
     var result = null, failure = null, phase = '';
     return runCli(args, function (ev) {
       if (ev.ev === 'stage') { phase = ev.text; $('stage').textContent = prefix + ev.text; log('▸ ' + ev.text); }
@@ -419,7 +439,7 @@
   function start(quick) {
     msg('');
     if (!ROOT) { msg('AlphaGen Studio was not found. Run install.bat from the AlphaGen Studio folder, or set it in Log → AlphaGen folder….', 'err'); return; }
-    if (INFO && !INFO.models_ok) { msg('Models are missing – open AlphaGen Studio (start.bat) → Models → Download missing.', 'err'); return; }
+    if (INFO && !engineOk(state.engine)) { msg('Models for this engine are missing – Log → Open app → Models (SAM 3.1 is 2 GB, no account needed).', 'err'); return; }
     evalHost('agGetSelection()').then(function (sel) {
       selection = sel; describeLayers(sel);
       if (!sel.ok) { msg(sel.error, 'err'); return; }
@@ -476,12 +496,15 @@
       var gsel = $('gpu'); gsel.innerHTML = '';
       INFO.gpus.forEach(function (x) { var o = document.createElement('option'); o.value = x.index; o.textContent = x.label; gsel.appendChild(o); });
       gsel.value = state.gpu;
-      var ok = INFO.models_ok && INFO.env_ok && INFO.gpus.length && INFO.ffmpeg;
+      var other = state.engine === 'sam3' ? 'alphagen' : 'sam3';
+      if (!engineOk(state.engine) && engineOk(other)) { state.engine = other; save(); applyMode(); }  // stažený jen jeden engine
+      var anyOk = engineOk('alphagen') || engineOk('sam3');
+      var ok = anyOk && INFO.env_ok && INFO.gpus.length && INFO.ffmpeg;
       $('envDot').className = 'dot ' + (ok ? 'ok' : 'warn');
       $('envText').textContent = ok ? (g ? g.label.replace(/^\[\d+\]\s*/, '').replace(/\s*\(.*\)$/, '') : '') + ' · v' + INFO.version
-        : !INFO.gpus.length ? 'No NVIDIA GPU' : !INFO.models_ok ? 'Models missing' : 'Environment incomplete';
+        : !INFO.gpus.length ? 'No NVIDIA GPU' : !anyOk ? 'Models missing' : 'Environment incomplete';
       $('envText').title = ROOT + '\nRAM ' + INFO.ram_free_gb + ' / ' + INFO.ram_total_gb + ' GB free' +
-        (INFO.missing.length ? '\nMissing: ' + INFO.missing.join(', ') : '');
+        '\nAlphaGen: ' + (engineOk('alphagen') ? 'ready' : 'models not downloaded') + '\nSAM 3.1: ' + (engineOk('sam3') ? 'ready' : 'not installed');
       log('AlphaGen Studio ' + INFO.version + ' at ' + ROOT);
     });
   }

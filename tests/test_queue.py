@@ -27,7 +27,7 @@ def test_queue_runs_all_and_survives_failure(media, tmp_path):
                     output_dir=str(tmp_path / "o"), ffmpeg=FFMPEG, ffprobe=FFPROBE)
     s.ensure_dirs()
     eng = Engine(s)
-    eng.models.missing = lambda: []
+    eng.models.missing = lambda engine="alphagen": []
     eng.worker_override = (sys.executable, FAKE)
     q = JobQueue()
     assert q.items == []

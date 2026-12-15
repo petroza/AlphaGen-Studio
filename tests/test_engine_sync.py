@@ -44,7 +44,7 @@ def make_engine(tmp_path) -> Engine:
                     output_dir=str(tmp_path / "o"), ffmpeg=FFMPEG, ffprobe=FFPROBE)
     s.ensure_dirs()
     eng = Engine(s)
-    eng.models.missing = lambda: []  # testovací worker modely nepotřebuje
+    eng.models.missing = lambda engine="alphagen": []  # testovací worker modely nepotřebuje
     eng.worker_override = (sys.executable, FAKE)
     return eng
 

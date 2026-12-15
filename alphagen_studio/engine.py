@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 
 from . import scenecuts
-from .backend.client import BackendError, Cancelled, WorkerClient
+from .backend.client import SAM_WORKER_SCRIPT, BackendError, Cancelled, WorkerClient
 from .config import AppSettings
 from .export import Exporter, ExportSettings
 from .logging_setup import get_logger
@@ -55,6 +55,9 @@ class JobSettings:
     gpu_index: int = 0
     quantization: str = "auto"
     offload: str = "auto"
+    engine: str = "alphagen"  # alphagen | sam3 (SAM 3.1 + ViTMatte)
+    sam_prompt: str = "person"  # co klíčovat – víc věcí oddělit čárkou („person, guitar“)
+    sam_edge: int = 22  # šířka pásma pro vlasy/okraj v px při 1280 px
     pad_mode: str = "edge"
     vae: str = "auto"  # auto | diffvae (dokumentace) | conv (oficiální úsporný konvoluční VAE)
     auto_despill: bool = False  # Automatic: pozná zelenou/modrou stěnu a zapne odstranění lemu
@@ -71,6 +74,7 @@ class JobSettings:
             "in": self.in_frame, "out": self.out_frame, "geo": geo.to_dict(),
             "seg": self.segment_frames, "overlap": self.overlap, "seed": self.seed, "pad": self.pad_mode,
             **({"vae": self.vae} if self.vae != "diffvae" else {}),
+            **({"sam": [self.sam_prompt.strip().lower(), self.sam_edge]} if self.engine == "sam3" else {}),
         }
 
     def to_dict(self) -> dict:
@@ -246,7 +250,10 @@ class Engine:
         geo = compute_geometry(info.width, info.height, js.long_side or None)
         cuts = (scenecuts.cached(info, js.in_frame, total, self._cuts_dir()) or []) if js.scene_cuts else []
         segs = plan_segments_shots(total, js.segment_frames, js.overlap, cuts)
-        js.vae = resolve_vae(js.vae, self.gpu_total_gb, self.models.has_conv_vae())
+        if js.engine == "sam3":
+            js.vae = "sam3"  # odlišuje cache i měření časů
+        else:
+            js.vae = resolve_vae("auto" if js.vae == "sam3" else js.vae, self.gpu_total_gb, self.models.has_conv_vae())
         key = js.inference_key(info, geo)
         if cuts:
             key["cuts"] = cuts
@@ -356,6 +363,8 @@ class Engine:
             raise
 
     def _ensure_client(self, js: JobSettings, probe_video: Path, L: JobListener, gpu_total_gb: float) -> WorkerClient:
+        if js.engine == "sam3":
+            return self._ensure_sam_client(js, L)
         q, o = resolve_memory(js, gpu_total_gb)
         models = self.models.paths()
         if js.vae == "conv":
@@ -380,6 +389,27 @@ class Engine:
             L.log("WARNING", f"Less than {MIN_FREE_RAM_GB} GB of free RAM – the model will stream from disk (slower). "
                              "Close heavy applications for faster processing.")
         L.stage(f"Loading AlphaGen model (quantization {q}, offload {o}) – first load takes minutes")
+        ev = self.client.load(cfg, cancel=self.cancel)
+        L.log("INFO", f"Model loaded in {ev.get('seconds')} s.")
+        self._client_key = key
+        return self.client
+
+    def _ensure_sam_client(self, js: JobSettings, L: JobListener) -> WorkerClient:  # noqa: N803
+        repo, deps = self.settings.sam_repo_path(), self.settings.sam_deps_path()
+        if not self.worker_override and not ((repo / "sam3").exists() and deps.exists()):
+            raise BackendError("SAM 3.1 is not installed – close the app and run setup.bat again.", kind="missing_env")
+        cfg = {**self.models.sam_paths(), "sam_repo": str(repo), "sam_deps": str(deps)}
+        key = ("sam3", js.gpu_index, json.dumps(cfg, sort_keys=True))
+        if self.client and self.client.alive() and self._client_key == key:
+            return self.client
+        if self.client:
+            self.client.stop()
+        L.stage("Starting inference worker")
+        python, script = self.worker_override or (self.settings.ltx_python_path(), SAM_WORKER_SCRIPT)
+        self.client = WorkerClient(python, js.gpu_index, on_log=L.log,
+                                   hf_home=str(Path(self.settings.cache_dir) / "hf"), script=script)
+        self.client.start()
+        L.stage("Loading SAM 3.1 + ViTMatte")
         ev = self.client.load(cfg, cancel=self.cancel)
         L.log("INFO", f"Model loaded in {ev.get('seconds')} s.")
         self._client_key = key
@@ -417,7 +447,9 @@ class Engine:
     def estimate_seconds(self, geo: Geometry, segs: list[Segment], vae: str, gpu_index: int = 0) -> float | None:
         """Odhad času inference z předchozích měření na tomto PC: čas ≈ k · snímky · Mpx + režie segmentu."""
         perf = [p for p in load_perf() if p.get("gpu", 0) == gpu_index]
-        same = [p for p in perf if p.get("vae") == vae] or perf
+        same = [p for p in perf if p.get("vae") == vae] or [p for p in perf if (p.get("vae") == "sam3") == (vae == "sam3")]
+        if not same and vae == "sam3":
+            same = [{"frames": 49, "mpx": 0.94, "sec": 22.0}]  # RTX 4070 Ti, než se naměří vlastní
         if not same:
             return None
         x = np.array([p["frames"] * p["mpx"] for p in same], dtype=float)
@@ -431,7 +463,7 @@ class Engine:
         return float(sum(k * s.model_frames * mpx + c for s in segs) + 30)  # +30 s start a načtení
 
     def _infer(self, info, geo, segs, job_dir, todo, js, L, gpu_total_gb) -> None:  # noqa: N803
-        missing = self.models.missing()
+        missing = self.models.missing(js.engine)
         if missing:
             raise BackendError("Missing model files: " + ", ".join(f.filename for f in missing) +
                                ". Open the Model Manager.", kind="missing_model")
@@ -451,17 +483,19 @@ class Engine:
             seg_dir = job_dir / f"seg_{k:04d}"
             if seg_dir.exists():
                 shutil.rmtree(seg_dir)
-            L.stage(f"Segment {k + 1}/{len(segs)} – AlphaGen inference ({seg.model_frames} frames)")
+            L.stage(f"Segment {k + 1}/{len(segs)} – {"SAM 3.1 + ViTMatte" if js.engine == "sam3" else "AlphaGen inference"} ({seg.model_frames} frames)")
             t0 = time.time()
 
             def on_ev(ev, _base=done_frames, _seg=seg, _k=k):
                 if ev.get("ev") == "frames":
                     L.progress(_base + int(ev.get("written", 0)), total_model_frames,
                                _eta(sec_per_frame, total_model_frames - _base - int(ev.get("written", 0))),
-                               f"Segment {_k + 1}/{len(segs)}: decoded {ev.get('written')}/{_seg.model_frames}")
+                               f"Segment {_k + 1}/{len(segs)}: {ev.get('written')}/{_seg.model_frames}")
 
             req = {"id": k, "video": str(ref), "out_dir": str(seg_dir), "cli_width": geo.cli_w,
                    "cli_height": geo.cli_h, "num_frames": seg.model_frames, "fps": info.fps_float, "seed": js.seed}
+            if js.engine == "sam3":
+                req |= {"prompt": js.sam_prompt, "edge_band": js.sam_edge}
             ev = client.run_segment(req, cancel=self.cancel, on_event=on_ev)
             dt = time.time() - t0
             sec_per_frame.append(dt / seg.model_frames)

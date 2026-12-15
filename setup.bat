@@ -2,6 +2,8 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
+set "AUTO="
+if /i "%~1"=="auto" set "AUTO=1"
 title AlphaGen Studio - setup
 
 echo ==========================================================
@@ -73,6 +75,20 @@ pushd vendor\LTX-2
 if errorlevel 1 ( popd & goto :fail )
 popd
 
+rem ---------------------------------------------------------------- SAM 3.1 (oficialni kod Meta, SAM License)
+if not exist "vendor\sam3\sam3\model_builder.py" (
+  echo [..] Getting the official facebookresearch/sam3 code ...
+  if exist vendor\sam3 rmdir /s /q vendor\sam3
+  git init --quiet vendor\sam3 || goto :fail
+  git -C vendor\sam3 remote add origin https://github.com/facebookresearch/sam3.git
+  git -C vendor\sam3 fetch --quiet --depth 1 origin e2ff460f9a4bc861835cecca90f2ce68bfe05c1f || goto :fail
+  git -C vendor\sam3 checkout --quiet FETCH_HEAD || goto :fail
+)
+if not exist "vendor\sam3_deps\timm" (
+  echo [..] Installing SAM 3.1 helper packages ...
+  %UV% pip install --python vendor\LTX-2\.venv\Scripts\python.exe --target vendor\sam3_deps --no-deps timm==1.0.22 ftfy==6.1.1 wcwidth==0.2.13 setuptools==80.9.0 regex==2026.12.10 psutil==7.2.2 pycocotools==2.0.11 || goto :fail
+)
+
 rem ---------------------------------------------------------------- GUI prostredi
 if not exist ".venv\Scripts\python.exe" (
   echo [..] Creating the application environment .venv ...
@@ -80,20 +96,34 @@ if not exist ".venv\Scripts\python.exe" (
 )
 %UV% pip install --python .venv\Scripts\python.exe -r requirements.txt || goto :fail
 
+rem ---------------------------------------------------------------- modely SAM 3.1
+echo.
+echo SAM 3.1 + ViTMatte models: 2 GB, no account needed.
+echo License: licenses\SAM-License.txt ^(free incl. commercial use, no military use^), ViTMatte Apache 2.0.
+set "DLSAM=1"
+if not defined AUTO (
+  choice /C YN /M "Accept the license and download them now"
+  if errorlevel 2 set "DLSAM="
+)
+if defined DLSAM (
+  .venv\Scripts\python.exe -m alphagen_studio.cli download-sam
+  if errorlevel 1 echo [WARNING] Download failed - retry in the app: Models ^> Download SAM 3.1
+)
+
 rem ---------------------------------------------------------------- kontrola
 echo.
 echo [..] Environment check:
 .venv\Scripts\python.exe -m alphagen_studio.cli check
 echo.
 echo ==========================================================
-echo   Done. Run start.bat. On first launch the app will
-echo   offer to download the models (~67.5 GB, Hugging Face token).
+echo   Done. Run start.bat. SAM 3.1 works right away.
+echo   AlphaGen models (~67.5 GB, Hugging Face token): menu Models.
 echo ==========================================================
-pause
+if not defined AUTO pause
 exit /b 0
 
 :fail
 echo.
 echo [ERROR] Setup failed - see the output above.
-pause
+if not defined AUTO pause
 exit /b 1
