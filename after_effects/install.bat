@@ -7,13 +7,15 @@ rem   install.bat uninstall  odebere panel
 cd /d "%~dp0"
 set "EXT=%APPDATA%\Adobe\CEP\extensions\com.petroza.alphagen.ae"
 set "CFG=%APPDATA%\AlphaGenStudio"
+rem systemove nastroje - Git for Windows muze mit v PATH vlastni tar/find
+set "SYS=%SystemRoot%\System32"
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 
 echo.
 echo  AlphaGen Studio - After Effects panel
 echo  -------------------------------------
 
-tasklist /FI "IMAGENAME eq AfterFX.exe" 2>nul | find /I "AfterFX.exe" >nul && (
+"%SYS%\tasklist.exe" /FI "IMAGENAME eq AfterFX.exe" 2>nul | "%SYS%\find.exe" /I "AfterFX.exe" >nul && (
   echo  ! After Effects is running. Close it first, then run this again.
   echo.
   if /I not "%~2"=="quiet" pause
@@ -32,7 +34,7 @@ if exist "%EXT%" rmdir /S /Q "%EXT%"
 mkdir "%EXT%" || goto :fail
 
 if /I "%~1"=="dev" (
-  xcopy "panel" "%EXT%" /E /I /Q /Y >nul || goto :fail
+  "%SYS%\xcopy.exe" "panel" "%EXT%" /E /I /Q /Y >nul || goto :fail
   echo  Installed UNSIGNED copy of panel\ - works only with PlayerDebugMode enabled.
 ) else (
   if not exist "AlphaGenStudio-AE.zxp" (
@@ -40,7 +42,7 @@ if /I "%~1"=="dev" (
     goto :fail
   )
   rem .zxp je ZIP s podpisem - rozbaleni zachova META-INF\signatures.xml, After Effects podpis overi sam
-  tar -xf "AlphaGenStudio-AE.zxp" -C "%EXT%" || goto :fail
+  "%SYS%\tar.exe" -xf "AlphaGenStudio-AE.zxp" -C "%EXT%" || goto :fail
   if not exist "%EXT%\META-INF\signatures.xml" (
     echo  ! The package is not signed.
     goto :fail
