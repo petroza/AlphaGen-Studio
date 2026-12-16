@@ -208,10 +208,18 @@ def cmd_plan(s: AppSettings, a) -> int:
     return 0
 
 
+def parse_pick(text: str) -> dict:
+    """„+120:0.42,0.55“ = na snímku 120 přidat věc v bodě (0–1); „-120:…“ = odebrat."""
+    frame, _, xy = text.strip().lstrip("+-").partition(":")
+    x, _, y = xy.partition(",")
+    return {"f": int(frame), "x": float(x), "y": float(y), "keep": not text.strip().startswith("-")}
+
+
 def cmd_run(s: AppSettings, a) -> int:
     js = JobSettings(in_frame=a.in_frame, out_frame=a.out, long_side=a.long_side, segment_frames=a.segment,
                      overlap=a.overlap, seed=a.seed, gpu_index=a.gpu, quantization=a.quantization, offload=a.offload,
                      output_dir=a.output or "", vae=a.vae, engine=a.engine, sam_prompt=a.prompt, base_name=a.base_name or "")
+    js.picks = [parse_pick(p) for p in a.pick or []]
     js.export.formats = [f.strip() for f in a.formats.split(",") if f.strip()]
     bad = [f for f in js.export.formats if f not in FORMAT_LABELS]
     if bad:
@@ -308,6 +316,9 @@ def main(argv: list[str] | None = None) -> int:
             sp.add_argument("--offload", default="auto")
             sp.add_argument("--formats", default="prores4444,matte_png,preview")
             sp.add_argument("--output", default="")
+            sp.add_argument("--pick", action="append", metavar="±FRAME:X,Y",
+                            help="add (+) or remove (-) the thing at this point, 0-1 from the top left; "
+                                 "repeatable, use --pick=-120:0.4,0.5 for removing (sam3 and videomama engines)")
             sp.add_argument("--export-only", action="store_true")
             sp.add_argument("--base-name", default="", help="output file name prefix")
             sp.add_argument("--json-events", action="store_true", help="machine-readable progress (@@AGE lines)")

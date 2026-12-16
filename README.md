@@ -64,7 +64,9 @@ held in the hand must be named. Switch the engine in *Settings → Engine* (app 
 ## What it does
 
 - Automatic subject separation: people and their movement, hair, motion blur, smoke, sheer fabric.
-- **The model picks the foreground itself.** There is no subject selection by click, prompt or mask
+- **AlphaGen picks the foreground itself.** With SAM 3.1 and VideoMaMa you name the subject (*What to key*) and fix it
+  with **✚ Pick** above the picture: click what is missing, right-click what should go, click a dot to delete it. Each pick
+  is tracked through its shot. AlphaGen has no selection by click, prompt or mask
   (the official model does not support it).
 - **⚡ Quick test** – one click runs Turbo on ~2 seconds around the current frame (~50 s) and shows
   *Before / After* in the viewer, so you see what the model picks as the subject before a long job.

@@ -166,7 +166,7 @@ class WorkerClient:
 
     def run_segment(self, req: dict, cancel: threading.Event | None = None,
                     on_event: Callable[[dict], None] | None = None) -> dict:
-        self.send({"cmd": "run", **req})
+        self.send({"cmd": "run", **req})  # req může mít vlastní „cmd“ (picks, pick_preview)
         return self.wait_for({"done"}, cancel=cancel, on_event=on_event)
 
     def alive(self) -> bool:

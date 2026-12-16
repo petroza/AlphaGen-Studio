@@ -52,7 +52,7 @@ def _import_sam3(repo: str, deps: str):
 
 class Worker:
     def __init__(self) -> None:
-        self.sam = self.matte = self.vmm = None
+        self.sam = self.matte = self.vmm = self.gone = None
 
     # ------------------------------------------------------------------
     def load(self, cfg: dict) -> None:
@@ -191,7 +191,8 @@ class Worker:
         h, w = frames[0].shape[:2]
         if (w, h) != (req["cli_width"] // 2, req["cli_height"] // 2):
             raise RuntimeError(f"Unexpected input size {w}×{h}.")
-        prompts = [p.strip() for p in str(req.get("prompt") or "person").split(",") if p.strip()] or ["person"]
+        picked = [p for p in req.get("picks", []) if Path(p).exists()]
+        prompts = self._prompts(req)
         # postup: polovina snímků = sledování, polovina = okraje
         n, half = len(frames), len(frames) // 2
         union = [np.zeros((h, w), bool) for _ in frames]
@@ -203,6 +204,14 @@ class Worker:
                 emit("log", level="WARNING", message=f"SAM 3.1 found nothing for “{prompt}” in this segment.")
             for a, b in zip(union, found):
                 a |= b
+        self.gone = None  # odebrané věci: okraj dopočítá model, vnitřek musí být čistá nula
+        if picked:
+            from picks import combine, load_masks, removed
+
+            masks = {k: v for p in picked for k, v in load_masks(p).items()}
+            keep = set(req.get("keep", []))
+            union = list(combine(np.stack(union), masks, keep))
+            self.gone = removed(masks, keep)
         if self.vmm:
             self._refine_videomama(frames, union, req, out_dir, half)
         else:
@@ -212,10 +221,61 @@ class Worker:
         emit("done", id=req["id"], frames=n, seconds=round(time.time() - t0, 2), peak_vram_gb=round(peak, 2))
 
     @staticmethod
-    def _save(a, out_dir: Path, i: int) -> None:
+    def _prompts(req: dict) -> list[str]:
+        """Prázdný text = „person“; s klikacím výběrem znamená prázdný text „jen to, na co se kliklo“."""
+        found = [p.strip() for p in str(req.get("prompt") or "").split(",") if p.strip()]
+        return found or ([] if "keep" in req else ["person"])
+
+    def picks(self, req: dict) -> None:
+        """Sleduje naklikané věci v jednom úseku; zadání = body, nebo maska ze sousedního úseku."""
+        from picks import load_masks, save_masks, track
+
+        t0 = time.time()
+        frames = self._read(req["video"])
+        seeds, cache = [], {}
+        for s in req["seeds"]:
+            if "from" in s:
+                path, idx = s["from"]
+                if path not in cache:
+                    cache[path] = load_masks(path)
+                s = {"id": s["id"], "frame": s["frame"], "mask": cache[path][s["id"]][idx]}
+            seeds.append(s)
+        n = len(frames)
+        masks = track(self.sam, frames, seeds,
+                      lambda i, c: emit("frames", id=req["id"], written=n * i // c, total=n))
+        save_masks(req["out"], masks)
+        emit("done", id=req["id"], frames=n, seconds=round(time.time() - t0, 2),
+             found={k: int(m.any((1, 2)).sum()) for k, m in masks.items()})
+
+    def pick_preview(self, req: dict) -> None:
+        """Jeden snímek: co se vyklíčuje podle textu a bodů. PNG: 0 = pozadí, 1 = odebráno, 2 = zůstane."""
+        import numpy as np
+        from PIL import Image
+        from picks import combine, track
+
+        frame = np.asarray(Image.open(req["image"]).convert("RGB"))
+        base = np.zeros(frame.shape[:2], bool)
+        for p in self._prompts(req):
+            base |= self._track([frame], p, float(req.get("threshold", 0.5)), req["id"], 0, 0)[0]
+        masks = track(self.sam, [frame], req["seeds"]) if req["seeds"] else {}
+        keep = set(req.get("keep", []))
+        res = combine(base[None], masks, keep)[0]
+        gone = np.zeros_like(base)
+        for k, m in masks.items():
+            if k not in keep:
+                gone |= m[0]
+        Image.fromarray((res * 2 + (gone & ~res)).astype(np.uint8)).save(req["out"])
+        emit("done", id=req["id"], frames=1)
+
+    def _save(self, a, out_dir: Path, i: int) -> None:
         import numpy as np
         from PIL import Image
 
+        if self.gone is not None and self.gone[i].any():
+            from scipy.ndimage import binary_erosion, gaussian_filter
+
+            core = binary_erosion(self.gone[i], iterations=2).astype(np.float32)
+            a = np.minimum(a, 1.0 - np.clip(gaussian_filter(core, 1.0) * 1.5, 0, 1))
         Image.fromarray(np.round(a * 65535.0).astype(np.uint16)).save(out_dir / f"{i:06d}.png", compress_level=1)
 
     def _refine_videomama(self, frames, union, req: dict, out_dir: Path, half: int) -> None:
@@ -283,11 +343,11 @@ def main() -> None:
             continue
         cmd = req.get("cmd")
         try:
-            if cmd in ("load", "run"):
+            if cmd in ("load", "run", "picks", "pick_preview"):
                 import torch
 
                 with torch.inference_mode():
-                    (worker.load if cmd == "load" else worker.run)(req)
+                    getattr(worker, cmd)(req)
             elif cmd == "ping":
                 emit("pong")
             elif cmd == "quit":

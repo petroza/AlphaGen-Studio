@@ -57,6 +57,7 @@ class JobSettings:
     offload: str = "auto"
     engine: str = "alphagen"  # alphagen | sam3 (SAM 3.1 + ViTMatte) | videomama (SAM 3.1 + VideoMaMa)
     sam_prompt: str = "person"  # co klíčovat – víc věcí oddělit čárkou („person, guitar“)
+    picks: list = field(default_factory=list)  # kliknutí: {"f": snímek zdroje, "x", "y": 0–1, "keep": bool}
     sam_edge: int = 22  # šířka pásma pro vlasy/okraj v px při 1280 px
     pad_mode: str = "edge"
     vae: str = "auto"  # auto | diffvae (dokumentace) | conv (oficiální úsporný konvoluční VAE)
@@ -76,6 +77,7 @@ class JobSettings:
             **({"vae": self.vae} if self.vae != "diffvae" else {}),
             **({"sam": [self.sam_prompt.strip().lower(), self.sam_edge]} if self.engine == "sam3" else {}),
             **({"videomama": self.sam_prompt.strip().lower()} if self.engine == "videomama" else {}),
+            **({"picks": self.picks} if self.picks and self.engine in SAM_ENGINES else {}),
         }
 
     def to_dict(self) -> dict:
@@ -471,11 +473,85 @@ class Engine:
         mpx = geo.pad_w * geo.pad_h / 1e6
         return float(sum(k * s.model_frames * mpx + c for s in segs) + 30)  # +30 s start a načtení
 
+    def _run_retry(self, client, req: dict, js, ref: Path, L, gpu_total_gb, on_ev) -> dict:  # noqa: N803
+        """Dlouhé video nemá skončit kvůli jednomu výpadku – nový proces a úsek ještě jednou."""
+        try:
+            return client.run_segment(req, cancel=self.cancel, on_event=on_ev)
+        except BackendError as exc:
+            if exc.kind != "dead" or self.cancel.is_set():
+                raise
+        L.log("WARNING", "The inference process stopped unexpectedly – restarting it and repeating "
+                         f"segment {req['id'] + 1}.")
+        client = self._ensure_client(js, ref, L, gpu_total_gb)
+        if "out_dir" in req:
+            shutil.rmtree(req["out_dir"], ignore_errors=True)
+        return client.run_segment(req, cancel=self.cancel, on_event=on_ev)
+
+    def _track_picks(self, info, geo, segs, job_dir, js, L, gpu_total_gb) -> dict[int, list[str]]:  # noqa: N803
+        """Naklikané věci sleduje napřed: od úseku s kliknutím postupně do sousedních úseků téhož záběru."""
+        if js.engine not in SAM_ENGINES:
+            L.log("WARNING", "Picks are ignored – AlphaGen chooses the subject itself. Use SAM 3.1 or VideoMaMa.")
+            return {}
+        passes = plan_picks(js.picks, segs, js.in_frame)
+        lost = sum(not segs[0].start <= p["f"] - js.in_frame < segs[-1].end for p in js.picks)
+        if lost:
+            L.log("WARNING", f"{lost} pick(s) are outside the IN/OUT range and are ignored.")
+        out: dict[int, list[str]] = {}
+        ref_dir = job_dir / "_ref"
+        ref_dir.mkdir(exist_ok=True)
+        for n, (name, k, seeds) in enumerate(passes):
+            if self.cancel.is_set():
+                raise Cancelled()
+            path = job_dir / f"picks_{name}_{k:04d}.npz"
+            out.setdefault(k, []).append(str(path))
+            if path.exists():
+                continue
+            L.stage(f"Tracking picks – segment {k + 1}/{len(segs)} ({n + 1}/{len(passes)})")
+            ref = ref_dir / f"ref_{k:04d}.mkv"
+            self._write_reference(info, geo, segs[k], js, ref)
+            client = self._ensure_client(js, ref, L, gpu_total_gb)
+            full = []
+            for s in seeds:
+                if "from" in s:
+                    full.append({**s, "from": [str(job_dir / f"picks_{s['from'][0]}_{s['from'][1]:04d}.npz"), s["from"][2]]})
+                else:
+                    full.append(to_canvas(s, geo))
+            t = segs[k].model_frames
+            ev = self._run_retry(client, {"cmd": "picks", "id": k, "video": str(ref), "seeds": full, "out": str(path)},
+                                 js, ref, L, gpu_total_gb, lambda e, t=t: e.get("ev") == "frames" and L.progress(
+                                     int(e["written"]), t, None, f"Tracking picks {e['written']}/{t}"))
+            ref.unlink(missing_ok=True)
+            L.log("INFO", f"Picks tracked in segment {k + 1} ({ev.get('seconds')} s).")
+        return out
+
+    def preview_picks(self, info: VideoInfo, js: JobSettings, frame: int, L: JobListener,  # noqa: N803
+                      gpu_total_gb: float = 0.0) -> np.ndarray:
+        """Okamžitý náhled výběru na jednom snímku (0 = pozadí, 1 = odebráno, 2 = zůstane)."""
+        geo = compute_geometry(info.width, info.height, js.long_side or None)
+        if self.models.missing(js.engine):
+            raise BackendError("Model files are missing – open the Model Manager.", kind="missing_model")
+        rgb = read_frame(info, self.settings.ffmpeg_path(), frame)
+        if rgb.dtype != np.uint8:
+            rgb = (rgb >> 8).astype(np.uint8)
+        if geo.downscaled:
+            rgb = cv2.resize(rgb, (geo.work_w, geo.work_h), interpolation=cv2.INTER_AREA)
+        d = Path(self.settings.cache_dir) / "pick_preview"
+        d.mkdir(parents=True, exist_ok=True)
+        ok, buf = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), [cv2.IMWRITE_PNG_COMPRESSION, 1])
+        (d / "in.png").write_bytes(buf.tobytes())
+        seeds = [{**s, "frame": 0} for s in pick_seeds(js.picks, {frame})]
+        client = self._ensure_client(js, d / "in.png", L, gpu_total_gb)
+        client.run_segment({"cmd": "pick_preview", "id": 0, "image": str(d / "in.png"), "out": str(d / "out.png"),
+                            "prompt": js.sam_prompt, "seeds": seeds,
+                            **({"keep": pick_keep(js.picks)} if js.picks else {})}, cancel=self.cancel)
+        return cv2.imdecode(np.fromfile(d / "out.png", np.uint8), cv2.IMREAD_GRAYSCALE)
+
     def _infer(self, info, geo, segs, job_dir, todo, js, L, gpu_total_gb) -> None:  # noqa: N803
         missing = self.models.missing(js.engine)
         if missing:
             raise BackendError("Missing model files: " + ", ".join(f.filename for f in missing) +
                                ". Open the Model Manager.", kind="missing_model")
+        picked = self._track_picks(info, geo, segs, job_dir, js, L, gpu_total_gb) if js.picks else {}
         total_model_frames = sum(segs[k].model_frames for k in todo)
         done_frames = 0
         sec_per_frame: list[float] = []
@@ -505,16 +581,9 @@ class Engine:
                    "cli_height": geo.cli_h, "num_frames": seg.model_frames, "fps": info.fps_float, "seed": js.seed}
             if js.engine in SAM_ENGINES:
                 req |= {"prompt": js.sam_prompt, "edge_band": js.sam_edge}
-            try:
-                ev = client.run_segment(req, cancel=self.cancel, on_event=on_ev)
-            except BackendError as exc:
-                if exc.kind != "dead" or self.cancel.is_set():
-                    raise
-                # dlouhé video nemá skončit kvůli jednomu výpadku – nový proces a úsek ještě jednou
-                L.log("WARNING", f"The inference process stopped unexpectedly – restarting it and repeating segment {k + 1}.")
-                client = self._ensure_client(js, ref, L, gpu_total_gb)
-                shutil.rmtree(seg_dir, ignore_errors=True)
-                ev = client.run_segment(req, cancel=self.cancel, on_event=on_ev)
+                if js.picks:  # i úsek bez nalezené věci: prázdný text pak neznamená „person“
+                    req |= {"picks": picked.get(k, []), "keep": pick_keep(js.picks)}
+            ev = self._run_retry(client, req, js, ref, L, gpu_total_gb, on_ev)
             dt = time.time() - t0
             sec_per_frame.append(dt / seg.model_frames)
             if n > 0 or len(todo) == 1:  # první segment obsahuje načtení modelu – do statistiky jen „čisté“
@@ -607,6 +676,59 @@ class Engine:
             lvl = "INFO" if chk.get("ok") else "ERROR"
             L.log(lvl, f"Check {key}: {'OK' if chk.get('ok') else 'FAILED'} {json.dumps(chk, ensure_ascii=False)}")
         return report
+
+
+def pick_keep(picks: list[dict]) -> list[str]:
+    return [f"p{i}" for i, p in enumerate(picks) if p["keep"]]
+
+
+def pick_seeds(picks: list[dict], frames: set[int]) -> list[dict]:
+    """Kliknutí na daných snímcích → zadání pro tracker. Opačné body na stejném snímku zpřesňují hranici věci."""
+    out = []
+    for i, p in enumerate(picks):
+        if p["f"] in frames:
+            other = [q for q in picks if q["f"] == p["f"] and q["keep"] != p["keep"]]
+            out.append({"id": f"p{i}", "frame": p["f"], "points": [[p["x"], p["y"]], *([q["x"], q["y"]] for q in other)],
+                        "labels": [1] + [0] * len(other)})
+    return out
+
+
+def to_canvas(seed: dict, geo: Geometry) -> dict:
+    """Body 0–1 ve zdroji → 0–1 v plátně modelu (s paddingem)."""
+    return {**seed, "points": [[(geo.pad_left + x * geo.work_w) / geo.pad_w, (geo.pad_top + y * geo.work_h) / geo.pad_h]
+                               for x, y in seed["points"]]}
+
+
+def plan_picks(picks: list[dict], segs: list[Segment], in_frame: int) -> list[tuple[str, int, list[dict]]]:
+    """Pořadí sledování: (průchod, úsek, zadání). „fwd“ jde od kliknutí dopředu, „bwd“ zpět; přes střih se nejde."""
+    home = {}
+    for s in pick_seeds(picks, {p["f"] for p in picks}):
+        rel = s["frame"] - in_frame
+        k = next((k for k, g in enumerate(segs) if g.start <= rel < g.end), None)
+        if k is not None:
+            home.setdefault(k, []).append({**s, "frame": rel - segs[k].start})
+    plan = []
+    for name, order, step in (("fwd", range(len(segs)), 1), ("bwd", range(len(segs) - 1, -1, -1), -1)):
+        alive: dict[str, str] = {}  # věc → průchod, ve kterém je její maska v předchozím úseku
+        for k in order:
+            j = k - step
+            seeds = []
+            if alive:
+                a, b = max(segs[k].start, segs[j].start), min(segs[k].end, segs[j].end)
+                if b > a:  # společné snímky = stejný záběr
+                    mid = (a + b) // 2
+                    seeds = [{"id": i, "frame": mid - segs[k].start, "from": [src, j, mid - segs[j].start]}
+                             for i, src in alive.items()]
+                    alive = dict.fromkeys(alive, name)
+                else:
+                    alive = {}
+            own = home.get(k, [])
+            alive |= {s["id"]: "fwd" for s in own}  # vlastní kliknutí počítá vždy průchod „fwd“
+            if name == "fwd":
+                seeds += own
+            if seeds:
+                plan.append((name, k, seeds))
+    return plan
 
 
 def _perf_file() -> Path:

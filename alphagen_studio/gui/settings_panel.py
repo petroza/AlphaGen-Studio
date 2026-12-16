@@ -92,6 +92,7 @@ class Row(QWidget):
 class SettingsPanel(QWidget):
     matteChanged = Signal(object)  # noqa: N815
     planChanged = Signal()  # noqa: N815
+    engineChanged = Signal()  # noqa: N815
 
     def __init__(self, app_settings, gpus: list[GpuInfo], ram_total: float) -> None:
         super().__init__()
@@ -126,7 +127,8 @@ class SettingsPanel(QWidget):
         self.prompt.editingFinished.connect(self._plan_changed)
         self.row_prompt = self._row(ev, "What to key", self.prompt,
                                     "In English. Several things separated by commas, e.g. “person, guitar” – "
-                                    "use it when something held in the hand is missing.")
+                                    "use it when something held in the hand is missing. Or click it directly: "
+                                    "Pick above the picture. Leave this empty to key only what you click.")
         lay.addWidget(self.g_engine)
 
         # --- Rychlost (profily) -------------------------------------------
@@ -375,6 +377,7 @@ class SettingsPanel(QWidget):
 
     # ------------------------------------------------------------------
     def set_engine(self, key: str) -> None:
+        before = self.engine
         self.engine = key if key in dict((k, 1) for k, _, _ in ENGINES) else "alphagen"
         for k, b in self.engine_buttons.items():
             b.setChecked(k == self.engine)
@@ -382,6 +385,8 @@ class SettingsPanel(QWidget):
         self.set_mode(self.mode)
         if self.mode != "auto":
             self.set_profile(self.profile)
+        if before != self.engine:
+            self.engineChanged.emit()
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode

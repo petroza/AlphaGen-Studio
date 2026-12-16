@@ -195,6 +195,8 @@ class PreviewWorker(threading.Thread):
 # ----------------------------------------------------------------------------
 class ImageView(QGraphicsView):
     splitChanged = Signal(float)  # noqa: N815
+    picked = Signal(float, float, bool)  # x, y (0–1), přidat?
+    unpicked = Signal(int)
 
     def __init__(self) -> None:
         super().__init__()
@@ -209,6 +211,34 @@ class ImageView(QGraphicsView):
         self.fit = True
         self.compare = False
         self.message = ""
+        self.pick_mode = False
+        self.dots: list[tuple[int, float, float, bool]] = []  # (pořadí, x, y, přidat)
+        self._press = None
+        self.overlay = QGraphicsPixmapItem(self.item)
+
+    def set_pick_mode(self, on: bool) -> None:
+        self.pick_mode = on
+        self.viewport().setCursor(Qt.CrossCursor if on else Qt.OpenHandCursor)
+        self.viewport().update()
+
+    def set_overlay(self, mask: np.ndarray | None) -> None:
+        """Výsledek výběru přes obraz: tyrkysová = zůstane, červená = odebráno."""
+        if mask is None or self.item.pixmap().isNull():
+            self.overlay.setPixmap(QPixmap())
+            return
+        lut = np.array([[0, 0, 0, 120], [255, 60, 60, 150], [*theme.ACCENT_RGB, 110]], np.uint8)
+        img = np.ascontiguousarray(lut[np.clip(mask, 0, 2)])
+        h, w = mask.shape
+        self.overlay.setPixmap(QPixmap.fromImage(QImage(img.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()))
+        self.overlay.setScale(self.item.pixmap().width() / w)
+
+    def _dot_at(self, pos) -> int | None:
+        size = self.item.pixmap().size()
+        for i, x, y, _ in self.dots:
+            d = self.mapFromScene(QPointF(x * size.width(), y * size.height())) - pos
+            if d.x() ** 2 + d.y() ** 2 <= 100:
+                return i
+        return None
 
     def set_image(self, img: QImage) -> None:
         first = self.item.pixmap().isNull() or self.item.pixmap().size() != img.size()
@@ -250,7 +280,26 @@ class ImageView(QGraphicsView):
         if self.compare and e.button() == Qt.LeftButton:
             self._split_from(e.position().toPoint())
             return
+        if self.pick_mode and e.button() in (Qt.LeftButton, Qt.RightButton):
+            self._press = e.position().toPoint()
         super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802
+        super().mouseReleaseEvent(e)
+        if not self.pick_mode:
+            return
+        self.viewport().setCursor(Qt.CrossCursor)
+        pos, start, self._press = e.position().toPoint(), self._press, None
+        if start is None or (pos - start).manhattanLength() > 5:  # tažení = posun obrazu
+            return
+        hit = self._dot_at(pos)
+        if hit is not None:
+            self.unpicked.emit(hit)
+            return
+        p, size = self.mapToScene(pos), self.item.pixmap().size()
+        if size.width() and 0 <= p.x() < size.width() and 0 <= p.y() < size.height():
+            remove = e.button() == Qt.RightButton or bool(e.modifiers() & Qt.AltModifier)
+            self.picked.emit(p.x() / size.width(), p.y() / size.height(), not remove)
 
     def mouseMoveEvent(self, e) -> None:  # noqa: N802
         if self.compare and e.buttons() & Qt.LeftButton:
@@ -259,6 +308,20 @@ class ImageView(QGraphicsView):
         super().mouseMoveEvent(e)
 
     def drawForeground(self, painter: QPainter, rect) -> None:  # noqa: N802
+        if self.pick_mode and self.dots:
+            size = self.item.pixmap().size()
+            painter.save()
+            painter.resetTransform()
+            painter.setRenderHint(QPainter.Antialiasing)
+            for _, x, y, keep in self.dots:
+                c = QPointF(self.mapFromScene(QPointF(x * size.width(), y * size.height())))
+                painter.setPen(QPen(QColor("#ffffff"), 2))
+                painter.setBrush(QColor("#12a594" if keep else "#e5484d"))
+                painter.drawEllipse(c, 9, 9)
+                painter.drawLine(c + QPointF(-4, 0), c + QPointF(4, 0))
+                if keep:
+                    painter.drawLine(c + QPointF(0, -4), c + QPointF(0, 4))
+            painter.restore()
         if not self.message:
             return
         painter.save()
@@ -283,6 +346,7 @@ class TimelineBar(QWidget):
         self.in_f = 0
         self.out_f = 0
         self.ready: np.ndarray | None = None  # bool pro absolutní snímky
+        self.marks: list[int] = []  # snímky s kliknutím
         self.setMouseTracking(False)
 
     def set_total(self, n: int) -> None:
@@ -319,6 +383,10 @@ class TimelineBar(QWidget):
         p.setPen(QPen(QColor(theme.ACCENT), 2))
         for f in (self.in_f, self.out_f):
             p.drawLine(QPointF(self._x(f), 6), QPointF(self._x(f), 26))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#ffffff"))
+        for f in self.marks:
+            p.drawEllipse(QPointF(self._x(f), 16), 4, 4)
         x = self._x(self.frame)
         p.setPen(QPen(QColor("#ffffff"), 2))
         p.drawLine(QPointF(x, 2), QPointF(x, h - 2))
@@ -335,6 +403,7 @@ class TimelineBar(QWidget):
 # ----------------------------------------------------------------------------
 class PreviewPanel(QWidget):
     frameChanged = Signal(int)  # noqa: N815
+    picksChanged = Signal()  # noqa: N815
     _frameReady = Signal(int, QImage, str)  # noqa: N815
     _status = Signal(str)
 
@@ -366,6 +435,18 @@ class PreviewPanel(QWidget):
         self.color_btn.clicked.connect(self._pick_color)
         self._set_color_btn("#00b140")
         bar.addWidget(self.color_btn)
+        bar.addSpacing(12)
+        self.picks: list[dict] = []
+        self._mask_frame = -1
+        self.pick_btn = QToolButton()
+        self.pick_btn.setCheckable(True)
+        self.pick_btn.toggled.connect(self._pick_toggled)
+        bar.addWidget(self.pick_btn)
+        self.pick_clear = QToolButton()
+        self.pick_clear.setText("Clear picks")
+        self.pick_clear.setToolTip("Removes all picks in this clip.")
+        self.pick_clear.clicked.connect(self.clear_picks)
+        bar.addWidget(self.pick_clear)
         bar.addStretch(1)
         bar.addWidget(QLabel("Zoom"))
         self.zoom = QComboBox()
@@ -376,6 +457,8 @@ class PreviewPanel(QWidget):
 
         self.view = ImageView()
         self.view.splitChanged.connect(self._split_changed)
+        self.view.picked.connect(self._add_pick)
+        self.view.unpicked.connect(self._remove_pick)
         lay.addWidget(self.view, 1)
 
         self.timeline = TimelineBar()
@@ -412,6 +495,63 @@ class PreviewPanel(QWidget):
         tr.addWidget(self.status_label)
         lay.addLayout(tr)
         self._set_enabled(False)
+        self.set_pick_available(False)
+        self._picks_ui()
+
+    # ------------------------------------------------------------------ klikací výběr
+    def set_pick_available(self, on: bool) -> None:
+        self.pick_btn.setEnabled(on)
+        self.pick_btn.setToolTip(
+            "Click what is missing in the matte to add it, right-click (or Alt+click) what should go to remove it. "
+            "Click a dot again to delete it. The thing is then tracked through the whole shot." if on else
+            "Works with SAM 3.1 and VideoMaMa – AlphaGen picks the subject itself.")
+        if not on:
+            self.pick_btn.setChecked(False)
+
+    def _picks_ui(self) -> None:
+        n = len(self.picks)
+        self.pick_btn.setText(f"✚ Pick ({n})" if n else "✚ Pick")
+        self.pick_clear.setVisible(n > 0)
+        self.timeline.marks = sorted({p["f"] for p in self.picks})
+        self.timeline.update()
+        self._sync_dots()
+
+    def _sync_dots(self) -> None:
+        self.view.dots = [(i, p["x"], p["y"], p["keep"]) for i, p in enumerate(self.picks) if p["f"] == self.frame]
+        if self._mask_frame != self.frame:
+            self.view.set_overlay(None)
+        self.view.viewport().update()
+
+    def _pick_toggled(self, on: bool) -> None:
+        self.stop()
+        if on:
+            self.set_mode_index(0)  # vybírá se v originálu
+        else:
+            self.show_pick_mask(-1, None)
+        self.view.set_pick_mode(on)
+        if on and self.info:
+            self.picksChanged.emit()
+
+    def _add_pick(self, x: float, y: float, keep: bool) -> None:
+        if self.info and not self.playing:
+            self.picks.append({"f": self.frame, "x": round(x, 4), "y": round(y, 4), "keep": keep})
+            self._picks_ui()
+            self.picksChanged.emit()
+
+    def _remove_pick(self, i: int) -> None:
+        del self.picks[i]
+        self._picks_ui()
+        self.picksChanged.emit()
+
+    def clear_picks(self) -> None:
+        if self.picks:
+            self.picks = []
+            self._picks_ui()
+            self.picksChanged.emit()
+
+    def show_pick_mask(self, frame: int, mask: np.ndarray | None) -> None:
+        self._mask_frame = frame
+        self.view.set_overlay(mask if frame == self.frame and self.pick_btn.isChecked() else None)
 
     # ------------------------------------------------------------------
     def _set_enabled(self, on: bool) -> None:
@@ -431,6 +571,9 @@ class PreviewPanel(QWidget):
         self.frame_spin.blockSignals(False)
         self._set_enabled(True)
         self.view.fit = True
+        self.picks = []
+        self.pick_btn.setChecked(False)
+        self._picks_ui()
         self.seek(0, force=True)
 
     def set_cache(self, cache: MatteCache | None, in_frame: int) -> None:
@@ -505,6 +648,7 @@ class PreviewPanel(QWidget):
         self.frame_spin.blockSignals(False)
         if self.info:
             self.tc_label.setText(format_tc(self.info.frame_to_time(self.frame)))
+        self._sync_dots()
         self.frameChanged.emit(self.frame)
 
     def _on_frame(self, f: int, img: QImage, msg: str) -> None:
@@ -525,6 +669,8 @@ class PreviewPanel(QWidget):
 
     def _mode_changed(self, idx: int) -> None:
         mode = MODES[idx][0]
+        if mode != "orig" and self.pick_btn.isChecked():
+            self.pick_btn.setChecked(False)
         self.worker.mode = mode
         self.view.compare = mode == "compare"
         self.view.setDragMode(QGraphicsView.NoDrag if mode == "compare" else QGraphicsView.ScrollHandDrag)

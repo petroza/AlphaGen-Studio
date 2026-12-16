@@ -25,7 +25,7 @@ from ..config import LOG_DIR, AppSettings
 from ..engine import Engine, JobListener, JobSettings
 from ..gpu import gpu_memory, list_gpus, ram_info
 from ..logging_setup import LOGGER_NAME, CallbackHandler, get_logger
-from ..models import ModelManager
+from ..models import SAM_ENGINES, ModelManager
 from ..video_io import VideoError, normalize_vfr, probe
 from ..jobqueue import JobQueue, QueueItem, QueueRunner
 from .bottom_panel import BottomPanel
@@ -79,6 +79,7 @@ class MainWindow(QMainWindow):
     sig_env = Signal(dict)
     sig_log = Signal(str, str)
     sig_queue_changed = Signal()
+    sig_pick = Signal(int, object, str)
     sig_queue_done = Signal(dict)
 
     def __init__(self) -> None:
@@ -95,6 +96,8 @@ class MainWindow(QMainWindow):
         self.input_path: str | None = None
         self.info = None
         self.running = False
+        self._picking = self._pick_again = False  # počítá se náhled výběru / mezitím se kliklo znovu
+        self._start_after_pick: tuple | None = None
 
         self.input_panel = InputPanel(self.settings)
         self.preview = PreviewPanel()
@@ -205,6 +208,11 @@ class MainWindow(QMainWindow):
         self.input_panel.setOutRequested.connect(lambda: self._set_in_out(False))
         self.settings_panel.matteChanged.connect(self.preview.set_matte_settings)
         self.settings_panel.planChanged.connect(self._update_cache_link)
+        self.settings_panel.engineChanged.connect(self._engine_changed)
+        self.settings_panel.prompt.editingFinished.connect(self._request_pick_preview)
+        self.preview.picksChanged.connect(self._picks_changed)
+        self.sig_pick.connect(self._on_pick_mask)
+        self._engine_changed()
         self.bottom.start_btn.clicked.connect(lambda: self.start(False))
         self.bottom.quick_btn.clicked.connect(self.quick_test)
         self.bottom.export_btn.clicked.connect(lambda: self.start(True))
@@ -367,7 +375,8 @@ class MainWindow(QMainWindow):
             in_frame=a, out_frame=b + 1, long_side=sp.resolution.currentData() or 0,
             segment_frames=sp.seg_len.value(), overlap=sp.overlap.value(), seed=sp.seed.value(),
             gpu_index=sp.gpu_index(), quantization=sp.quant.currentData(), offload=sp.offload.currentData(),
-            engine=sp.engine, sam_prompt=sp.prompt.text().strip() or "person", sam_edge=sp.sam_edge.value(),
+            engine=sp.engine, sam_prompt=self._prompt(), sam_edge=sp.sam_edge.value(),
+            picks=[dict(p) for p in self.preview.picks] if sp.engine in SAM_ENGINES else [],
             vae=sp.vae.currentData(), auto_despill=sp.mode == "auto",
             scene_cuts=sp.mode != "expert" or sp.scene_cuts.isChecked(),
             matte=sp.matte_settings(), export=sp.export_settings(), output_dir=sp.output_dir(),
@@ -386,6 +395,59 @@ class MainWindow(QMainWindow):
                 self.bottom.append_log("INFO", f"Found a cached matte for these settings: {n}/{cache.total} "
                                                "frames done (processing will resume).")
 
+    # ------------------------------------------------------------------ klikací výběr
+    def _engine_changed(self) -> None:
+        self.preview.set_pick_available(self.settings_panel.engine in SAM_ENGINES)
+
+    def _prompt(self) -> str:
+        """Prázdné pole = „person“; s kliknutími znamená „jen to, na co se kliklo“."""
+        return self.settings_panel.prompt.text().strip() or ("" if self.preview.picks else "person")
+
+    def _picks_changed(self) -> None:
+        self._update_cache_link()
+        self._request_pick_preview()
+
+    def _request_pick_preview(self) -> None:
+        if not self.info or not self.preview.pick_btn.isChecked() or self.running or self._queue_running():
+            return
+        if self._picking:
+            self._pick_again = True
+            return
+        js = self.job_settings()
+        if self.models.missing(js.engine):
+            self.bottom.stage.setText("Download the models first (menu Models) to see the selection.")
+            return
+        self._picking, self._pick_again = True, False
+        loaded = self.engine.client is not None and self.engine.client.alive()
+        self.bottom.stage.setText("Selecting…" if loaded else "Loading SAM 3.1 – the first pick takes about 20 s…")
+        info, frame, L = self.info, self.preview.frame, self.listener  # noqa: N806
+        g = next((x for x in self.gpus if x.index == js.gpu_index), None)
+        self.engine.cancel.clear()
+
+        def work():
+            try:
+                self.sig_pick.emit(frame, self.engine.preview_picks(info, js, frame, L, g.total_gb if g else 0.0), "")
+            except Exception as exc:  # noqa: BLE001
+                self.sig_pick.emit(frame, None, str(exc) or type(exc).__name__)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _on_pick_mask(self, frame: int, mask, error: str) -> None:
+        self._picking = False
+        if self._start_after_pick is not None:  # Start zmáčknutý během náhledu
+            args, self._start_after_pick = self._start_after_pick, None
+            self.start(*args)
+            return
+        if self._pick_again:
+            self._request_pick_preview()
+            return
+        if error:
+            self.bottom.stage.setText("Selection preview failed – see the log")
+            self.bottom.append_log("ERROR", f"Selection preview: {error}")
+            return
+        self.preview.show_pick_mask(frame, mask)
+        self.bottom.stage.setText("Click to add, right-click to remove. Then press Start processing.")
+
     # ------------------------------------------------------------------
     def quick_test(self) -> None:
         """Turbo na ~2 s kolem aktuálního snímku – výsledek rovnou v náhledu (Před/Po), bez dialogu."""
@@ -399,7 +461,9 @@ class MainWindow(QMainWindow):
         a = max(0, min(self.info.nb_frames - n, f - n // 2))
         sp = self.settings_panel
         js = JobSettings(in_frame=a, out_frame=a + n, gpu_index=sp.gpu_index(), engine=sp.engine,
-                         sam_prompt=sp.prompt.text().strip() or "person", sam_edge=sp.sam_edge.value(),
+                         sam_prompt=self._prompt(), sam_edge=sp.sam_edge.value(),
+                         picks=[dict(p) for p in self.preview.picks if a <= p["f"] < a + n]
+                         if sp.engine in SAM_ENGINES else [],
                          output_dir=str(Path(self.settings.cache_dir) / "quick_test"), base_name="quick_test")
         g = next((x for x in self.gpus if x.index == js.gpu_index), None)
         apply_profile(js, "turbo", self.info.width, self.info.height, g, self.ram_total)
@@ -425,7 +489,12 @@ class MainWindow(QMainWindow):
             if r == QMessageBox.Yes:
                 self.open_models()
             return
+        if self._picking:
+            self._start_after_pick = (export_only, js_override)
+            self.bottom.stage.setText("Finishing the selection preview, then starting…")
+            return
         self.preview.stop()
+        self.preview.pick_btn.setChecked(False)
         self.running = True
         self.bottom.set_running(True)
         self.bottom.set_progress(0, 1, None, "")
@@ -519,6 +588,8 @@ class MainWindow(QMainWindow):
         js = self.job_settings()
         if full_clip:
             js.in_frame, js.out_frame = 0, None
+            js.picks = []  # kliknutí platí jen pro právě otevřený klip
+            js.sam_prompt = js.sam_prompt or "person"
         sp = self.settings_panel
         profile = sp.profile if sp.mode == "auto" else None
         return js.to_dict(), profile
@@ -602,7 +673,7 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, APP_NAME, f"<b>{APP_NAME} {__version__}</b><br>"
                           "AI video keying with the official Lightricks LTX-2.5 AlphaGen model (IC-LoRA).<br>"
                           "Inference: ltx_pipelines.ic_lora, distilled, stage 1 (--skip-stage-2).<br>"
-                          "The model picks the main subject itself – subject selection by prompt or mask is not supported.<br><br>"
+                          "AlphaGen picks the main subject itself; with SAM 3.1 and VideoMaMa you name it or click it.<br><br>"
                           "© 2026 Petr Závorka – application code under the MIT License.<br>"
                           "Models © Lightricks – <b>LTX-2.x Community License</b> (not covered by MIT). "
                           "Organizations with annual revenues of USD 10M+ need a paid commercial license from "
