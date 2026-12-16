@@ -195,7 +195,7 @@ class PreviewWorker(threading.Thread):
 # ----------------------------------------------------------------------------
 class ImageView(QGraphicsView):
     splitChanged = Signal(float)  # noqa: N815
-    picked = Signal(float, float, bool)  # x, y (0–1), přidat?
+    picked = Signal(list, bool)  # [x, y] nebo rámeček [x, y, x2, y2] v 0–1, přidat?
     unpicked = Signal(int)
 
     def __init__(self) -> None:
@@ -212,8 +212,9 @@ class ImageView(QGraphicsView):
         self.compare = False
         self.message = ""
         self.pick_mode = False
-        self.dots: list[tuple[int, float, float, bool]] = []  # (pořadí, x, y, přidat)
-        self._press = None
+        self.dots: list[tuple[int, dict]] = []  # (pořadí, kliknutí na tomto snímku)
+        self._press = self._drag = None  # začátek tažení / aktuální místo
+        self._pan = None
         self.overlay = QGraphicsPixmapItem(self.item)
 
     def set_pick_mode(self, on: bool) -> None:
@@ -232,9 +233,18 @@ class ImageView(QGraphicsView):
         self.overlay.setPixmap(QPixmap.fromImage(QImage(img.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()))
         self.overlay.setScale(self.item.pixmap().width() / w)
 
+    @staticmethod
+    def _center(p: dict) -> tuple[float, float]:
+        return (p["x"] + p.get("x2", p["x"])) / 2, (p["y"] + p.get("y2", p["y"])) / 2
+
+    def _rel(self, pos) -> tuple[float, float]:
+        s, size = self.mapToScene(pos), self.item.pixmap().size()
+        return s.x() / max(1, size.width()), s.y() / max(1, size.height())
+
     def _dot_at(self, pos) -> int | None:
         size = self.item.pixmap().size()
-        for i, x, y, _ in self.dots:
+        for i, p in self.dots:
+            x, y = self._center(p)
             d = self.mapFromScene(QPointF(x * size.width(), y * size.height())) - pos
             if d.x() ** 2 + d.y() ** 2 <= 100:
                 return i
@@ -281,39 +291,71 @@ class ImageView(QGraphicsView):
             self._split_from(e.position().toPoint())
             return
         if self.pick_mode and e.button() in (Qt.LeftButton, Qt.RightButton):
-            self._press = e.position().toPoint()
+            self._press = self._drag = e.position().toPoint()
+            return
+        if self.pick_mode and e.button() == Qt.MiddleButton:  # prostřední tlačítko = posun obrazu
+            self._pan = e.position().toPoint()
+            return
         super().mousePressEvent(e)
 
     def mouseReleaseEvent(self, e) -> None:  # noqa: N802
-        super().mouseReleaseEvent(e)
         if not self.pick_mode:
+            super().mouseReleaseEvent(e)
             return
-        self.viewport().setCursor(Qt.CrossCursor)
-        pos, start, self._press = e.position().toPoint(), self._press, None
-        if start is None or (pos - start).manhattanLength() > 5:  # tažení = posun obrazu
+        self._pan = None
+        pos, start = e.position().toPoint(), self._press
+        self._press = self._drag = None
+        self.viewport().update()
+        if start is None or e.button() == Qt.MiddleButton:
+            return
+        remove = e.button() == Qt.RightButton or bool(e.modifiers() & Qt.AltModifier)
+        if (pos - start).manhattanLength() > 8:  # tažení = rámeček kolem celé věci
+            (ax, ay), (bx, by) = self._rel(start), self._rel(pos)
+            box = [float(np.clip(v, 0, 1)) for v in (min(ax, bx), min(ay, by), max(ax, bx), max(ay, by))]
+            if box[2] - box[0] > 0.003 and box[3] - box[1] > 0.003:
+                self.picked.emit(box, not remove)
             return
         hit = self._dot_at(pos)
         if hit is not None:
             self.unpicked.emit(hit)
             return
-        p, size = self.mapToScene(pos), self.item.pixmap().size()
-        if size.width() and 0 <= p.x() < size.width() and 0 <= p.y() < size.height():
-            remove = e.button() == Qt.RightButton or bool(e.modifiers() & Qt.AltModifier)
-            self.picked.emit(p.x() / size.width(), p.y() / size.height(), not remove)
+        x, y = self._rel(pos)
+        if not self.item.pixmap().isNull() and 0 <= x < 1 and 0 <= y < 1:
+            self.picked.emit([x, y], not remove)
 
     def mouseMoveEvent(self, e) -> None:  # noqa: N802
         if self.compare and e.buttons() & Qt.LeftButton:
             self._split_from(e.position().toPoint())
             return
+        if self._pan is not None:
+            d, self._pan = e.position().toPoint() - self._pan, e.position().toPoint()
+            for bar, v in ((self.horizontalScrollBar(), d.x()), (self.verticalScrollBar(), d.y())):
+                bar.setValue(bar.value() - v)
+            return
+        if self._press is not None:
+            self._drag = e.position().toPoint()
+            self.viewport().update()
+            return
         super().mouseMoveEvent(e)
 
     def drawForeground(self, painter: QPainter, rect) -> None:  # noqa: N802
-        if self.pick_mode and self.dots:
+        if self.pick_mode and (self.dots or self._press):
             size = self.item.pixmap().size()
             painter.save()
             painter.resetTransform()
             painter.setRenderHint(QPainter.Antialiasing)
-            for _, x, y, keep in self.dots:
+            if self._press is not None:
+                painter.setPen(QPen(QColor("#ffffff"), 1, Qt.DashLine))
+                painter.drawRect(QRectF(QPointF(self._press), QPointF(self._drag)).normalized())
+            for _, p in self.dots:
+                keep = p["keep"]
+                if "x2" in p:
+                    a, b = (QPointF(self.mapFromScene(QPointF(x * size.width(), y * size.height())))
+                            for x, y in ((p["x"], p["y"]), (p["x2"], p["y2"])))
+                    painter.setPen(QPen(QColor("#12a594" if keep else "#e5484d"), 2))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawRect(QRectF(a, b))
+                x, y = self._center(p)
                 c = QPointF(self.mapFromScene(QPointF(x * size.width(), y * size.height())))
                 painter.setPen(QPen(QColor("#ffffff"), 2))
                 painter.setBrush(QColor("#12a594" if keep else "#e5484d"))
@@ -442,6 +484,13 @@ class PreviewPanel(QWidget):
         self.pick_btn.setCheckable(True)
         self.pick_btn.toggled.connect(self._pick_toggled)
         bar.addWidget(self.pick_btn)
+        self.pick_only = QToolButton()
+        self.pick_only.setText("Only picks")
+        self.pick_only.setCheckable(True)
+        self.pick_only.setToolTip("Keys only what you picked and ignores “What to key”. Use it when other people are in the "
+                                  "shot: box the presenter, then click the microphone.")
+        self.pick_only.toggled.connect(lambda _: self.picks and self.picksChanged.emit())
+        bar.addWidget(self.pick_only)
         self.pick_clear = QToolButton()
         self.pick_clear.setText("Clear picks")
         self.pick_clear.setToolTip("Removes all picks in this clip.")
@@ -502,8 +551,9 @@ class PreviewPanel(QWidget):
     def set_pick_available(self, on: bool) -> None:
         self.pick_btn.setEnabled(on)
         self.pick_btn.setToolTip(
-            "Click what is missing in the matte to add it, right-click (or Alt+click) what should go to remove it. "
-            "Click a dot again to delete it. The thing is then tracked through the whole shot." if on else
+            "Click what is missing in the matte to add it, or drag a box around a bigger thing. "
+            "Right button (or Alt) removes. Click a dot to delete it. Middle button moves the picture. "
+            "Each pick is tracked through the whole shot." if on else
             "Works with SAM 3.1 and VideoMaMa – AlphaGen picks the subject itself.")
         if not on:
             self.pick_btn.setChecked(False)
@@ -512,12 +562,13 @@ class PreviewPanel(QWidget):
         n = len(self.picks)
         self.pick_btn.setText(f"✚ Pick ({n})" if n else "✚ Pick")
         self.pick_clear.setVisible(n > 0)
+        self.pick_only.setVisible(n > 0 or self.pick_btn.isChecked())
         self.timeline.marks = sorted({p["f"] for p in self.picks})
         self.timeline.update()
         self._sync_dots()
 
     def _sync_dots(self) -> None:
-        self.view.dots = [(i, p["x"], p["y"], p["keep"]) for i, p in enumerate(self.picks) if p["f"] == self.frame]
+        self.view.dots = [(i, p) for i, p in enumerate(self.picks) if p["f"] == self.frame]
         if self._mask_frame != self.frame:
             self.view.set_overlay(None)
         self.view.viewport().update()
@@ -529,12 +580,14 @@ class PreviewPanel(QWidget):
         else:
             self.show_pick_mask(-1, None)
         self.view.set_pick_mode(on)
+        self._picks_ui()
         if on and self.info:
             self.picksChanged.emit()
 
-    def _add_pick(self, x: float, y: float, keep: bool) -> None:
+    def _add_pick(self, at: list, keep: bool) -> None:
         if self.info and not self.playing:
-            self.picks.append({"f": self.frame, "x": round(x, 4), "y": round(y, 4), "keep": keep})
+            self.picks.append({"f": self.frame, **{k: round(v, 4) for k, v in zip(("x", "y", "x2", "y2"), at)},
+                               "keep": keep})
             self._picks_ui()
             self.picksChanged.emit()
 
@@ -572,6 +625,7 @@ class PreviewPanel(QWidget):
         self._set_enabled(True)
         self.view.fit = True
         self.picks = []
+        self.pick_only.setChecked(False)
         self.pick_btn.setChecked(False)
         self._picks_ui()
         self.seek(0, force=True)

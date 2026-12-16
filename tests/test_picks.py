@@ -56,6 +56,16 @@ def test_opposite_clicks_refine_each_other():
     assert a["labels"] == [1, 0] and a["points"] == [[0.1, 0.2], [0.3, 0.4]] and b["points"][0] == [0.3, 0.4]
 
 
+def test_box():
+    box = parse_pick("+3:0.5,0.6,0.1,0.2")
+    assert box == {"f": 3, "x": 0.1, "y": 0.2, "x2": 0.5, "y2": 0.6, "keep": True}
+    a, b, _ = pick_seeds([box, pick(3, False, 0.3, 0.3), pick(3, False, 0.9, 0.9)], {3})
+    assert a["points"] == [[0.1, 0.2], [0.5, 0.6], [0.3, 0.3]] and a["labels"] == [2, 3, 0]
+    assert b["labels"] == [1]  # rámeček se jako opačný bod nepoužívá
+    with pytest.raises(ValueError):
+        parse_pick("3:0.5")
+
+
 def test_canvas_coordinates_with_padding():
     geo = compute_geometry(1920, 1080, None)
     (x, y), = to_canvas({"points": [[1.0, 1.0]]}, geo)["points"]
@@ -114,10 +124,12 @@ def test_clicks_in_viewer(monkeypatch):
     QTest.mouseClick(vp, Qt.RightButton, Qt.NoModifier, at(0.75, 0.5))
     assert [p["keep"] for p in w.picks] == [True, False]
     assert w.picks[0]["x"] == pytest.approx(0.25, abs=0.01) and w.picks[1]["x"] == pytest.approx(0.75, abs=0.01)
-    QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, at(0.4, 0.4))  # tažení = posun, ne výběr
-    QTest.mouseMove(vp, at(0.5, 0.5))
-    QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, at(0.5, 0.5))
-    assert len(w.picks) == 2
+    QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, at(0.5, 0.6))  # tažení = rámeček
+    QTest.mouseMove(vp, at(0.45, 0.5))
+    QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, at(0.4, 0.4))
+    box = w.picks.pop()
+    assert [box[k] for k in ("x", "y", "x2", "y2")] == pytest.approx([0.4, 0.4, 0.5, 0.6], abs=0.01) and box["keep"]
+    w._sync_dots()
     QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, at(0.25, 0.5))  # klik na tečku ji smaže
     assert [p["keep"] for p in w.picks] == [False]
     w.show_pick_mask(0, np.full((90, 160), 2, np.uint8))

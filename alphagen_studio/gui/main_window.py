@@ -401,6 +401,8 @@ class MainWindow(QMainWindow):
 
     def _prompt(self) -> str:
         """Prázdné pole = „person“; s kliknutími znamená „jen to, na co se kliklo“."""
+        if self.preview.picks and self.preview.pick_only.isChecked():
+            return ""
         return self.settings_panel.prompt.text().strip() or ("" if self.preview.picks else "person")
 
     def _picks_changed(self) -> None:
@@ -432,7 +434,7 @@ class MainWindow(QMainWindow):
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _on_pick_mask(self, frame: int, mask, error: str) -> None:
+    def _on_pick_mask(self, frame: int, result, error: str) -> None:
         self._picking = False
         if self._start_after_pick is not None:  # Start zmáčknutý během náhledu
             args, self._start_after_pick = self._start_after_pick, None
@@ -445,8 +447,16 @@ class MainWindow(QMainWindow):
             self.bottom.stage.setText("Selection preview failed – see the log")
             self.bottom.append_log("ERROR", f"Selection preview: {error}")
             return
+        mask, ev = result
         self.preview.show_pick_mask(frame, mask)
-        self.bottom.stage.setText("Click to add, right-click to remove. Then press Start processing.")
+        picks = self.preview.picks
+        if picks and "x2" not in picks[-1] and 0 < ev.get("share", {}).get(f"p{len(picks) - 1}", 0) < 0.0005:
+            text = "Only a small detail was selected – drag a box around the whole thing instead."
+        elif not picks and not ev.get("text_px"):
+            text = f"Nothing found for “{self._prompt()}” on this frame – click the subject or drag a box around it."
+        else:
+            text = "Click or drag a box to add, right button to remove. Then press Start processing."
+        self.bottom.stage.setText(text)
 
     # ------------------------------------------------------------------
     def quick_test(self) -> None:

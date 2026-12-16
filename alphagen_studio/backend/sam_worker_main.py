@@ -256,7 +256,8 @@ class Worker:
         frame = np.asarray(Image.open(req["image"]).convert("RGB"))
         base = np.zeros(frame.shape[:2], bool)
         for p in self._prompts(req):
-            base |= self._track([frame], p, float(req.get("threshold", 0.5)), req["id"], 0, 0)[0]
+            # s jediným snímkem SAM 3.1 podle textu nevrátí nic – proto dvakrát tentýž
+            base |= self._track([frame, frame], p, float(req.get("threshold", 0.5)), req["id"], 0, 0)[0]
         masks = track(self.sam, [frame], req["seeds"]) if req["seeds"] else {}
         keep = set(req.get("keep", []))
         res = combine(base[None], masks, keep)[0]
@@ -265,7 +266,8 @@ class Worker:
             if k not in keep:
                 gone |= m[0]
         Image.fromarray((res * 2 + (gone & ~res)).astype(np.uint8)).save(req["out"])
-        emit("done", id=req["id"], frames=1)
+        emit("done", id=req["id"], frames=1, text_px=int(base.sum()),
+             share={k: float(m[0].mean()) for k, m in masks.items()})
 
     def _save(self, a, out_dir: Path, i: int) -> None:
         import numpy as np

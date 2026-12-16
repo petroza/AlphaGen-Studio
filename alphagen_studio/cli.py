@@ -211,8 +211,11 @@ def cmd_plan(s: AppSettings, a) -> int:
 def parse_pick(text: str) -> dict:
     """„+120:0.42,0.55“ = na snímku 120 přidat věc v bodě (0–1); „-120:…“ = odebrat."""
     frame, _, xy = text.strip().lstrip("+-").partition(":")
-    x, _, y = xy.partition(",")
-    return {"f": int(frame), "x": float(x), "y": float(y), "keep": not text.strip().startswith("-")}
+    v = [float(n) for n in xy.split(",")]
+    if len(v) not in (2, 4):
+        raise ValueError(f"Invalid pick “{text}” – use FRAME:X,Y or FRAME:X1,Y1,X2,Y2")
+    p = {"f": int(frame), "x": v[0], "y": v[1], "keep": not text.strip().startswith("-")}
+    return p if len(v) == 2 else p | {"x": min(v[0], v[2]), "y": min(v[1], v[3]), "x2": max(v[0], v[2]), "y2": max(v[1], v[3])}
 
 
 def cmd_run(s: AppSettings, a) -> int:
@@ -316,8 +319,8 @@ def main(argv: list[str] | None = None) -> int:
             sp.add_argument("--offload", default="auto")
             sp.add_argument("--formats", default="prores4444,matte_png,preview")
             sp.add_argument("--output", default="")
-            sp.add_argument("--pick", action="append", metavar="±FRAME:X,Y",
-                            help="add (+) or remove (-) the thing at this point, 0-1 from the top left; "
+            sp.add_argument("--pick", action="append", metavar="±FRAME:X,Y[,X2,Y2]",
+                            help="add (+) or remove (-) the thing at this point or in this box, 0-1 from the top left; "
                                  "repeatable, use --pick=-120:0.4,0.5 for removing (sam3 and videomama engines)")
             sp.add_argument("--export-only", action="store_true")
             sp.add_argument("--base-name", default="", help="output file name prefix")

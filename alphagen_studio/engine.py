@@ -57,7 +57,7 @@ class JobSettings:
     offload: str = "auto"
     engine: str = "alphagen"  # alphagen | sam3 (SAM 3.1 + ViTMatte) | videomama (SAM 3.1 + VideoMaMa)
     sam_prompt: str = "person"  # co klíčovat – víc věcí oddělit čárkou („person, guitar“)
-    picks: list = field(default_factory=list)  # kliknutí: {"f": snímek zdroje, "x", "y": 0–1, "keep": bool}
+    picks: list = field(default_factory=list)  # kliknutí: {"f": snímek zdroje, "x", "y": 0–1, "keep": bool}; rámeček má i "x2", "y2"
     sam_edge: int = 22  # šířka pásma pro vlasy/okraj v px při 1280 px
     pad_mode: str = "edge"
     vae: str = "auto"  # auto | diffvae (dokumentace) | conv (oficiální úsporný konvoluční VAE)
@@ -525,8 +525,8 @@ class Engine:
         return out
 
     def preview_picks(self, info: VideoInfo, js: JobSettings, frame: int, L: JobListener,  # noqa: N803
-                      gpu_total_gb: float = 0.0) -> np.ndarray:
-        """Okamžitý náhled výběru na jednom snímku (0 = pozadí, 1 = odebráno, 2 = zůstane)."""
+                      gpu_total_gb: float = 0.0) -> tuple[np.ndarray, dict]:
+        """Okamžitý náhled výběru na jednom snímku (0 = pozadí, 1 = odebráno, 2 = zůstane) + podíly plochy."""
         geo = compute_geometry(info.width, info.height, js.long_side or None)
         if self.models.missing(js.engine):
             raise BackendError("Model files are missing – open the Model Manager.", kind="missing_model")
@@ -541,10 +541,10 @@ class Engine:
         (d / "in.png").write_bytes(buf.tobytes())
         seeds = [{**s, "frame": 0} for s in pick_seeds(js.picks, {frame})]
         client = self._ensure_client(js, d / "in.png", L, gpu_total_gb)
-        client.run_segment({"cmd": "pick_preview", "id": 0, "image": str(d / "in.png"), "out": str(d / "out.png"),
+        ev = client.run_segment({"cmd": "pick_preview", "id": 0, "image": str(d / "in.png"), "out": str(d / "out.png"),
                             "prompt": js.sam_prompt, "seeds": seeds,
                             **({"keep": pick_keep(js.picks)} if js.picks else {})}, cancel=self.cancel)
-        return cv2.imdecode(np.fromfile(d / "out.png", np.uint8), cv2.IMREAD_GRAYSCALE)
+        return cv2.imdecode(np.fromfile(d / "out.png", np.uint8), cv2.IMREAD_GRAYSCALE), ev
 
     def _infer(self, info, geo, segs, job_dir, todo, js, L, gpu_total_gb) -> None:  # noqa: N803
         missing = self.models.missing(js.engine)
@@ -687,9 +687,14 @@ def pick_seeds(picks: list[dict], frames: set[int]) -> list[dict]:
     out = []
     for i, p in enumerate(picks):
         if p["f"] in frames:
-            other = [q for q in picks if q["f"] == p["f"] and q["keep"] != p["keep"]]
-            out.append({"id": f"p{i}", "frame": p["f"], "points": [[p["x"], p["y"]], *([q["x"], q["y"]] for q in other)],
-                        "labels": [1] + [0] * len(other)})
+            other = [q for q in picks if q["f"] == p["f"] and q["keep"] != p["keep"] and "x2" not in q]
+            if "x2" in p:  # rámeček: rohy mají v SAM značky 2 a 3
+                other = [q for q in other if p["x"] < q["x"] < p["x2"] and p["y"] < q["y"] < p["y2"]]
+                pts, labels = [[p["x"], p["y"]], [p["x2"], p["y2"]]], [2, 3]
+            else:
+                pts, labels = [[p["x"], p["y"]]], [1]
+            out.append({"id": f"p{i}", "frame": p["f"], "points": pts + [[q["x"], q["y"]] for q in other],
+                        "labels": labels + [0] * len(other)})
     return out
 
 
