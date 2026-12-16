@@ -66,11 +66,13 @@ TN Keyer calls FFmpeg as a separate executable; it does not link to or redistrib
 
 The images in `docs/` are **not** covered by the MIT license:
 
-- `docs/hero_before_after.png`, `docs/results_backlit_hair.jpg`, `docs/results_vs_lightricks.jpg` – frames from the
+- `docs/results_backlit_hair.jpg`, `docs/results_vs_lightricks.jpg` – frames from the
   example videos of the **Lightricks AlphaGen model card** (Complementary Materials of LTX-2.x, governed by the
   LTX-2.x Community License – a copy is included in `licenses/`). © Lightricks.
 - `docs/results_hair.jpg` – frames from footage **© Getty Images**, shown for demonstration only under the
   repository owner's license. **Do not reuse.**
+- `docs/app_before_after.png`, `docs/app_pick.png`, `docs/results_presenter.jpg`, `docs/results_backpack.jpg` – frames from
+  test footage by its respective owners, shown for demonstration only. All rights reserved; do not reuse.
 - `docs/settings_*.png`, `docs/queue.png` – screenshots of TN Keyer (MIT).
 
 ## VideoMaMa engine (optional third engine, evaluation only)
