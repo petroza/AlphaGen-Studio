@@ -1,4 +1,6 @@
-# AlphaGen Studio
+# TN Keyer
+
+*(formerly AlphaGen Studio – internal folder and package names are unchanged, so updates keep your settings and models)*
 
 AI background removal for video – no green screen – using the official
 **Lightricks LTX-2.5 AlphaGen (IC-LoRA)** model. A standalone Windows desktop app
@@ -8,7 +10,7 @@ with the official [`ltx_pipelines`](https://github.com/Lightricks/LTX-2) code.
 The model produces an **alpha matte**; it is applied to the **original RGB** – the image of the
 person is never re-generated.
 
-![AlphaGen Studio](docs/hero_before_after.png)
+![TN Keyer](docs/hero_before_after.png)
 
 *Before / After view of a real AlphaGen key computed on an RTX 4070 Ti – backlit hair, no green screen
 (example footage: Lightricks AlphaGen model card).*
@@ -21,7 +23,7 @@ person is never re-generated.
 
 ## Quick start (for artists)
 
-1. **Download** this repository (green *Code* button → *Download ZIP*, unzip e.g. to `D:\AlphaGen Studio`)
+1. **Download** this repository (green *Code* button → *Download ZIP*, unzip e.g. to `D:\TN Keyer`)
    or `git clone https://github.com/petroza/AlphaGen-Studio.git`.
 2. Install **Python** and **Git** if you don't have them (see Requirements), then run **`INSTALL.bat`** (everything incl. the SAM 3.1 models and the After Effects panel) or just **`setup.bat`** (one time, ~10 min, downloads ~8 GB of Python/PyTorch/CUDA libraries).
 3. Run **`start.bat`**. SAM 3.1 works right away. For the AlphaGen engine download its models (~67 GB, one time):
@@ -43,17 +45,17 @@ Nothing else needs to be set – the app detects your GPU and RAM and picks safe
 
 ---
 
-## Two engines
+## Three engines
 
-| | **AlphaGen** (LTX-2.5) | **SAM 3.1 + ViTMatte** |
-|---|---|---|
-| Best for | flying and backlit hair, held props without naming them | solid people without holes, groups, calm edges |
-| Subject | found by the model itself | what you type: `person`, `person, guitar` … |
-| Speed (49 frames, RTX 4070 Ti) | ~88–136 s | **~22 s** (1280 px), ~26 s (Full HD) |
-| Peak VRAM | 4.5–9 GB + model streamed from RAM | ~5.5–6.6 GB |
-| Download | ~67.5 GB, Hugging Face account | **2 GB, no account** |
-| License of the models | paid for companies with USD 10M+ revenue | free incl. commercial use, no revenue limit; no military use ([SAM License](licenses/SAM-License.txt)) |
-| Error vs. known matte¹ | 5.8 | **2.9** |
+| | **AlphaGen** (LTX-2.5) | **SAM 3.1 + ViTMatte** | **SAM 3.1 + VideoMaMa** |
+|---|---|---|---|
+| Best for | flying and backlit hair, held props without naming them | solid people without holes, groups, calm edges | calmest edges, curls, moving feet and hands |
+| Subject | found by the model itself | what you type: `person`, `person, guitar` … | what you type |
+| Speed (49 frames, RTX 4070 Ti) | ~88–136 s | **~22 s** (1280 px), ~26 s (Full HD) | ~83 s (measured on a PC in use) |
+| Peak VRAM | 4.5–9 GB + model streamed from RAM | ~5.5–6.6 GB | ~6 GB |
+| Download | ~67.5 GB, Hugging Face account | **2 GB, no account** | 8 GB incl. SAM 3.1, no account |
+| License of the models | paid for companies with USD 10M+ revenue | free incl. commercial use, no revenue limit; no military use ([SAM License](licenses/SAM-License.txt)) | **testing only** – paid from USD 1M revenue (Stability AI Community License) |
+| Error vs. known matte¹ | 5.8 | **2.9** | **2.9** |
 
 ¹ Mean absolute alpha error × 1000 on one 49-frame clip with a known matte (green-screen subject placed over a wall),
 AlphaGen *Fast*. One clip only; smoke and veils were not tested. *Limits of SAM:* single flying strands merge, and things
@@ -158,12 +160,12 @@ reference it gave the same matte quality (MAE 0.0118 vs 0.0121) at ~30 % less ti
 ## After Effects panel
 
 Key layers without leaving After Effects (2023 and newer, tested in AE 2027). The panel drives the
-installed AlphaGen Studio on the same PC – set that up first (`setup.bat`, models).
+installed TN Keyer on the same PC – set that up first (`setup.bat`, models).
 
 1. Close After Effects and run **`after_effects\install.bat`** – no admin rights, installs for the
    current user. It installs the **signed** panel (`AlphaGenStudio-AE.zxp`), so it works on managed PCs
    without developer mode.
-2. In AE: **Window → Extensions → AlphaGen Studio**.
+2. In AE: **Window → Extensions → TN Keyer**.
 3. Select one or more video layers → **Key selected layer**. Several layers run one after another.
 
 | Result in the comp | What the panel does |
@@ -248,10 +250,10 @@ Columns: source · alpha matte · over checkerboard · over blue.
 ![Backlit hair key](docs/results_backlit_hair.jpg)
 
 **Against the official Lightricks result** – columns: source · official AlphaGen output (alpha recovered from
-their composite) · AlphaGen Studio on the RTX 4070 Ti · absolute difference. Mean alpha error 0.012,
+their composite) · TN Keyer on the RTX 4070 Ti · absolute difference. Mean alpha error 0.012,
 shape IoU 0.961; differences are only in the finest strands.
 
-![AlphaGen Studio vs. official reference](docs/results_vs_lightricks.jpg)
+![TN Keyer vs. official reference](docs/results_vs_lightricks.jpg)
 
 *Example footage: Lightricks, [AlphaGen model card](https://huggingface.co/Lightricks/LTX-2.5-22b-IC-LoRA-Alpha-Gen).*
 
@@ -286,7 +288,7 @@ Rule of thumb on an RTX 4070 Ti: **~2 s per frame (Fast, Full HD source)**, ~4.6
 
 ## Credits
 
-AlphaGen Studio is only a desktop front-end – all the AI work is done by models created by
+TN Keyer is only a desktop front-end – all the AI work is done by models created by
 **[Lightricks](https://www.lightricks.com/)**. Huge thanks to the LTX team for releasing
 **LTX-2 / LTX-2.5** and the **AlphaGen IC-LoRA** as open weights, together with the inference code,
 documentation and reference examples:
@@ -301,7 +303,7 @@ Google Gemma (text encoder used by LTX-2.5), FFmpeg, Qt / PySide6, OpenCV, OpenE
 
 ## License
 
-**AlphaGen Studio** (this repository's code) – © 2026 **Petr Závorka**, released under the **MIT License**
+**TN Keyer** (this repository's code) – © 2026 **Petr Závorka**, released under the **MIT License**
 ([LICENSE](LICENSE)). The MIT license covers only this application's code.
 
 **Not covered by MIT** – each under its own license, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md):
@@ -316,7 +318,7 @@ Google Gemma (text encoder used by LTX-2.5), FFmpeg, Qt / PySide6, OpenCV, OpenE
 > ⚠️ **Commercial use of the models:** under the LTX-2.x Community License, organizations with annual
 > revenues of **USD 10 million or more** need a **paid commercial license from Lightricks**
 > (licensing@ltx.io) for any production use – free use is limited to testing and evaluation in a
-> non-production environment and to personal non-commercial use. The MIT license of AlphaGen Studio does
+> non-production environment and to personal non-commercial use. The MIT license of TN Keyer does
 > not change this. Not legal advice – read the full license text.
 
-AlphaGen Studio is an independent project, not affiliated with or endorsed by Lightricks.
+TN Keyer is an independent project, not affiliated with or endorsed by Lightricks.

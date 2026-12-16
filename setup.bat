@@ -4,10 +4,10 @@ chcp 65001 >nul
 cd /d "%~dp0"
 set "AUTO="
 if /i "%~1"=="auto" set "AUTO=1"
-title AlphaGen Studio - setup
+title TN Keyer - setup
 
 echo ==========================================================
-echo   AlphaGen Studio - setup (Windows 11, NVIDIA CUDA)
+echo   TN Keyer - setup (Windows 11, NVIDIA CUDA)
 echo ==========================================================
 echo.
 
@@ -89,6 +89,11 @@ if not exist "vendor\sam3_deps\timm" (
   %UV% pip install --python vendor\LTX-2\.venv\Scripts\python.exe --target vendor\sam3_deps --no-deps timm==1.0.22 ftfy==6.1.1 wcwidth==0.2.13 setuptools==80.9.0 regex==2026.12.10 psutil==7.2.2 pycocotools==2.0.11 || goto :fail
 )
 
+if not exist "vendor\sam3_deps\diffusers" (
+  echo [..] Installing VideoMaMa helper packages ...
+  %UV% pip install --python vendor\LTX-2\.venv\Scripts\python.exe --target vendor\sam3_deps --no-deps diffusers==0.35.2 importlib_metadata==8.7.0 zipp==3.23.0 requests==2.32.5 charset-normalizer==3.4.4 urllib3==2.6.2 idna==3.11 certifi==2026.11.20 || goto :fail
+)
+
 rem ---------------------------------------------------------------- GUI prostredi
 if not exist ".venv\Scripts\python.exe" (
   echo [..] Creating the application environment .venv ...
@@ -117,6 +122,7 @@ echo [..] Environment check:
 echo.
 echo ==========================================================
 echo   Done. Run start.bat. SAM 3.1 works right away.
+echo   VideoMaMa ^(6.3 GB, no account, testing only^): menu Models.
 echo   AlphaGen models (~67.5 GB, Hugging Face token): menu Models.
 echo ==========================================================
 if not defined AUTO pause

@@ -1,4 +1,4 @@
-# Podepsany panel AlphaGen Studio pro After Effects (.zxp) - firemni PC bez PlayerDebugMode.
+# Podepsany panel TN Keyer pro After Effects (.zxp) - firemni PC bez PlayerDebugMode.
 #
 #   powershell -ExecutionPolicy Bypass -File after_effects\build_zxp.ps1
 #     -> after_effects\AlphaGenStudio-AE.zxp (instaluje install.bat)
@@ -26,7 +26,7 @@ if (-not $Cert) {
         $chars = [char[]]'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
         $Password = -join (1..24 | ForEach-Object { $chars | Get-Random })
         Set-Content -Path $pwFile -Value $Password -Encoding ascii -NoNewline
-        & $sign -selfSignedCert CZ Praha 'Petr Zavorka' 'AlphaGen Studio' $Password $Cert -validityDays 3650
+        & $sign -selfSignedCert CZ Praha 'Petr Zavorka' 'TN Keyer' $Password $Cert -validityDays 3650
         if ($LASTEXITCODE) { throw 'Creating the certificate failed.' }
         Write-Host "New certificate: $Cert"
     }

@@ -1,4 +1,4 @@
-"""Hlavní okno AlphaGen Studio."""
+"""Hlavní okno TN Keyer."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = AppSettings.load()
         self.settings.ensure_dirs()
-        self.setWindowTitle(f"{APP_NAME} {__version__} – LTX-2.5 AlphaGen")
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1600, 980)
         self.engine = Engine(self.settings)
         self.models = self.engine.models
@@ -290,9 +290,10 @@ class MainWindow(QMainWindow):
     def _prefer_ready_engine(self) -> None:
         """Stažený jen jeden engine → rovnou ho vybrat (grafik nic nenastavuje)."""
         sp = self.settings_panel
-        other = "sam3" if sp.engine == "alphagen" else "alphagen"
-        if self.models.missing(sp.engine) and self.models.all_present(other):
-            sp.set_engine(other)
+        if self.models.missing(sp.engine):
+            ready = next((e for e in ("sam3", "alphagen", "videomama") if self.models.all_present(e)), None)
+            if ready:
+                sp.set_engine(ready)
 
     def _poll_memory(self) -> None:
         idx = self.settings_panel.gpu_index()

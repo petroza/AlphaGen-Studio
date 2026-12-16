@@ -1,6 +1,6 @@
 # Third-party notices
 
-AlphaGen Studio (© 2026 Petr Závorka, MIT – see [LICENSE](LICENSE)) is a front-end. It does **not** contain
+TN Keyer (© 2026 Petr Závorka, MIT – see [LICENSE](LICENSE)) is a front-end. It does **not** contain
 or redistribute the AI models or the LTX-2 code. Everything listed below is owned by its respective
 authors and is governed by **its own license**, not by the MIT license of this repository.
 This file is a summary for convenience, not legal advice – the original license texts prevail.
@@ -23,7 +23,7 @@ This file is a summary for convenience, not legal advice – the original licens
 - **Non-Commercial Purpose** (§2.2) – personal, non-work use by an individual; or testing / evaluation /
   non-commercial R&D by a company in a non-production environment. Use for revenue-generating activity or
   with impact on end users (e.g. broadcast, client work) is **not** non-commercial.
-- **Use restrictions** (§4 and Attachment A) apply to every user of the models. By using AlphaGen Studio
+- **Use restrictions** (§4 and Attachment A) apply to every user of the models. By using TN Keyer
   with these models you agree to comply with them.
 - **Output** (§5) – Lightricks claims no rights in the output you generate, but you are responsible for
   your input, the output and its use.
@@ -35,7 +35,7 @@ This file is a summary for convenience, not legal advice – the original licens
   (cloned to `vendor/LTX-2` at commit `f0f2f86`).
 - **License:** Apache License 2.0 (the Apache-licensed code only; using it with the models remains subject to
   the LTX-2.x Community License, see its §2.3).
-- AlphaGen Studio does not modify these files. Two Windows compatibility adjustments are applied at runtime
+- TN Keyer does not modify these files. Two Windows compatibility adjustments are applied at runtime
   from `alphagen_studio/backend/worker_main.py` (pinned-memory allocation without POSIX `mmap` flags,
   `torch.inference_mode()` like the official CLI).
 
@@ -60,7 +60,7 @@ Its use is subject to the terms stated on the Lightricks model page, including t
 | **FFmpeg** (installed separately via `winget install Gyan.FFmpeg`) | LGPL-2.1+ / **GPL** depending on the build (the Gyan "full" build is GPL-3.0) |
 | uv | Apache-2.0 / MIT |
 
-AlphaGen Studio calls FFmpeg as a separate executable; it does not link to or redistribute it.
+TN Keyer calls FFmpeg as a separate executable; it does not link to or redistribute it.
 
 ## 5. Example footage and images in `docs/`
 
@@ -71,13 +71,31 @@ The images in `docs/` are **not** covered by the MIT license:
   LTX-2.x Community License – a copy is included in `licenses/`). © Lightricks.
 - `docs/results_hair.jpg` – frames from footage **© Getty Images**, shown for demonstration only under the
   repository owner's license. **Do not reuse.**
-- `docs/settings_*.png`, `docs/queue.png` – screenshots of AlphaGen Studio (MIT).
+- `docs/settings_*.png`, `docs/queue.png` – screenshots of TN Keyer (MIT).
+
+## VideoMaMa engine (optional third engine, evaluation only)
+
+Not redistributed in this repository – the app downloads the weights from their sources on request.
+
+| Component | Author | License | Source |
+|---|---|---|---|
+| VideoMaMa UNet weights | Lim et al. (Korea University, Adobe Research, KAIST) | Stability AI Community License | https://huggingface.co/SammyLim/VideoMaMa |
+| Stable Video Diffusion VAE | Stability AI | Stability AI Community License | https://huggingface.co/stabilityai/stable-video-diffusion-img2vid-xt |
+| diffusers | Hugging Face | Apache 2.0 | PyPI |
+
+**Powered by Stability AI.** This Stability AI Model is licensed under the Stability AI Community License,
+Copyright © Stability AI Ltd. All Rights Reserved. Full text: [licenses/Stability-AI-Community-License.txt](licenses/Stability-AI-Community-License.txt).
+
+The authors' own VideoMaMa code is CC BY-NC 4.0 and is **not** used or included; the inference in
+`alphagen_studio/backend/videomama.py` is an independent implementation on top of `diffusers`.
+The Stability AI Community License requires a paid license for organizations with annual revenue above USD 1M (including affiliates) and registration for any commercial use.
+This is a summary, not legal advice – read the full text.
 
 ## 6. Trademarks
 
 LTX, LTX-2 and Lightricks are trademarks of Lightricks Ltd. Gemma is a trademark of Google LLC. NVIDIA, CUDA,
 GeForce and RTX are trademarks of NVIDIA Corporation. ProRes is a trademark of Apple Inc. Getty Images is a
-trademark of Getty Images. AlphaGen Studio is an independent project and is **not affiliated with or
+trademark of Getty Images. TN Keyer is an independent project and is **not affiliated with or
 endorsed by** Lightricks, Google, NVIDIA, Apple or Getty Images.
 
 ## SAM 3.1 + ViTMatte engine (optional second engine)

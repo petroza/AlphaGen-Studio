@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <ExtensionManifest Version="11.0" ExtensionBundleId="com.petroza.alphagen.ae"
-                   ExtensionBundleVersion="1.3.0" ExtensionBundleName="AlphaGen Studio"
+                   ExtensionBundleVersion="1.4.0" ExtensionBundleName="TN Keyer"
                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <ExtensionList>
-    <Extension Id="com.petroza.alphagen.ae.panel" Version="1.3.0" />
+    <Extension Id="com.petroza.alphagen.ae.panel" Version="1.4.0" />
   </ExtensionList>
   <ExecutionEnvironment>
     <HostList>
@@ -28,7 +28,7 @@
         <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
         <UI>
           <Type>Panel</Type>
-          <Menu>AlphaGen Studio</Menu>
+          <Menu>TN Keyer</Menu>
           <Geometry>
             <Size><Height>760</Height><Width>340</Width></Size>
             <MinSize><Height>320</Height><Width>260</Width></MinSize>

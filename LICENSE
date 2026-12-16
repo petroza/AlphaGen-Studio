@@ -1,7 +1,7 @@
-AlphaGen Studio
+TN Keyer
 Copyright (c) 2026 Petr Závorka
 
-This license covers ONLY the source code of AlphaGen Studio in this repository
+This license covers ONLY the source code of TN Keyer in this repository
 (the desktop application, its worker wrapper, scripts and tests).
 It does NOT cover the AI models, the LTX-2 code, other third-party software or
 the example footage – those are governed by their own licenses, see

@@ -144,5 +144,5 @@ class QueuePanel(QWidget):
 
     @staticmethod
     def schedule_shutdown() -> None:
-        subprocess.run(["shutdown", "/s", "/t", "120", "/c", "AlphaGen Studio: queue finished"],  # noqa: S603, S607
+        subprocess.run(["shutdown", "/s", "/t", "120", "/c", "TN Keyer: queue finished"],  # noqa: S603, S607
                        check=False, creationflags=0x08000000)

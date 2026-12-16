@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from .gpu import GpuInfo, recommend
+from .models import SAM_ENGINES
 from .postprocess import MatteSettings
 from .segmentation import compute_geometry
 
@@ -45,7 +46,7 @@ def apply_profile(js, key: str, src_w: int, src_h: int, gpu: GpuInfo | None, ram
     geo = compute_geometry(src_w, src_h, cap or None)
     js.segment_frames = min(121, plan.segment_for(max(geo.work_w, geo.work_h)) or 121)
     js.overlap = p.overlap
-    if js.engine == "sam3":  # sledování má rádo delší úseky a paměť na délce úseku nezávisí
+    if js.engine in SAM_ENGINES:  # sledování má rádo delší úseky a paměť na délce úseku nezávisí
         js.long_side, js.segment_frames = p.long_side, 121
     js.quantization = js.offload = js.vae = "auto"
     # Zpřesnění hrany podle originálu přiblížilo Turbo/Fast k Normal jen o ~1 % (tests/tune_edge_refine.py)

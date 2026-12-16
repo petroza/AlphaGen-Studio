@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>AlphaGen Studio</title>
+<title>TN Keyer</title>
 <style>
   :root {
     --bg: #1d1f22; --panel: #26292d; --panel2: #2e3237; --line: #3a3f45;
@@ -74,7 +74,7 @@
 </head>
 <body>
   <div class="top">
-    <span class="dot" id="envDot"></span><h1>AlphaGen Studio</h1>
+    <span class="dot" id="envDot"></span><h1>TN Keyer</h1>
     <span id="envText">checking…</span>
   </div>
 
@@ -96,6 +96,7 @@
     <div class="seg" id="engineSeg">
       <button data-v="alphagen" title="Best for flying, backlit hair, smoke and sheer fabric. Finds the subject by itself. Companies with USD 10M+ revenue need a paid license from Lightricks.">AlphaGen</button>
       <button data-v="sam3" title="About 5× faster, solid subject without holes, calmer edges. Keys what you name. No license fee or revenue limit (SAM License).">SAM 3.1</button>
+      <button data-v="videomama" title="SAM 3.1 finds what you name, the VideoMaMa video model draws the fine edge from several frames at once. For testing only – companies with USD 1M+ revenue need a paid license from Stability AI.">VideoMaMa</button>
     </div>
     <div class="hint" id="engineHint"></div>
     <div class="field" id="promptRow"><span title="In English. Several things separated by commas, e.g. person, guitar – use it when something held in the hand is missing.">What to key</span>
@@ -219,8 +220,8 @@
     <div class="body"><div id="log"></div>
       <div style="display:flex; gap:6px; margin-top:6px">
         <button class="btn ghost small" id="openOut">Open output folder</button>
-        <button class="btn ghost small" id="openApp" title="Opens the AlphaGen Studio app – model download, batch queue, detailed preview.">Open app</button>
-        <button class="btn ghost small" id="locate" title="Folder where AlphaGen Studio is installed (with start.bat).">AlphaGen folder…</button>
+        <button class="btn ghost small" id="openApp" title="Opens the TN Keyer app – model download, batch queue, detailed preview.">Open app</button>
+        <button class="btn ghost small" id="locate" title="Folder where TN Keyer is installed (with start.bat).">TN Keyer folder…</button>
       </div>
     </div>
   </details>

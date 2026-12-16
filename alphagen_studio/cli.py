@@ -101,6 +101,11 @@ def _apply_overrides(js: JobSettings, o: dict) -> None:
             setattr(js.export, k, v)
 
 
+def _libs_ok(s: AppSettings, engine: str) -> bool:
+    need = {"sam3": "timm", "videomama": "diffusers"}.get(engine)
+    return need is None or (s.sam_deps_path() / need).exists()
+
+
 def cmd_info(s: AppSettings) -> int:
     """JSON pro nadstavby (panel v AE): verze, GPU, RAM, modely, prostředí, profily, formáty."""
     from . import __version__
@@ -113,7 +118,7 @@ def cmd_info(s: AppSettings) -> int:
     out = {
         "version": __version__, "ram_free_gb": round(avail, 1), "ram_total_gb": round(total, 1),
         "gpus": [{"index": g.index, "label": g.label(), "total_gb": round(g.total_gb, 1)} for g in gpus],
-        "engines": {e: {"label": n, "ok": mm.all_present(e) and (e != "sam3" or s.sam_deps_path().exists())}
+        "engines": {e: {"label": n, "ok": mm.all_present(e) and _libs_ok(s, e)}
                     for e, n in ENGINES.items()},
         "models_ok": mm.all_present(), "missing": [m["label"] for m in mm.status() if not m["size_ok"]],
         "env_ok": bool(env.get("ok")), "ffmpeg": bool(s.ffmpeg_path()),
@@ -123,7 +128,7 @@ def cmd_info(s: AppSettings) -> int:
     return 0
 
 
-def cmd_download_sam(s: AppSettings) -> int:
+def cmd_download(s: AppSettings, engine: str) -> int:
     mm = ModelManager(s)
     last = [0.0]
 
@@ -132,10 +137,10 @@ def cmd_download_sam(s: AppSettings) -> int:
             last[0] = time.time()
             print(f"   {key}: {done / 1e6:.0f} / {total / 1e6:.0f} MB, {speed / 1e6:.0f} MB/s", flush=True)
 
-    for f in mm.missing("sam3"):
+    for f in mm.missing(engine):
         print(f"Downloading {f.label} ({f.size / 1e6:.0f} MB) ...", flush=True)
         mm.download(f, None, show)
-    print("SAM 3.1 + ViTMatte: ready")
+    print(f"{ENGINES[engine]}: ready")
     return 0
 
 
@@ -183,7 +188,7 @@ def cmd_check(s: AppSettings) -> int:
     env = check_environment(s.ltx_python_path())
     print("LTX env:", json.dumps(env, ensure_ascii=False))
     mm = ModelManager(s)
-    for st in mm.status("sam3") + mm.status():
+    for st in mm.status("sam3") + mm.status("videomama")[1:] + mm.status():
         flag = "OK " if st["size_ok"] else ("PART" if st["partial"] else "MISSING")
         print(f"Model  : [{flag}] {st['label']}  ({st['expected'] / 1024**3:.2f} GB)  {st['path']}")
     return 0 if env.get("ok") and (mm.all_present() or mm.all_present("sam3")) and gpus else 1
@@ -275,11 +280,12 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging()
     s = AppSettings.load()
     s.ensure_dirs()
-    p = argparse.ArgumentParser(prog="alphagen", description="AlphaGen Studio – CLI")
+    p = argparse.ArgumentParser(prog="alphagen", description="TN Keyer – CLI")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check", help="Check FFmpeg, GPU, inference environment and models")
     sub.add_parser("queue", help="Run the saved job queue (from the GUI) without a window")
     sub.add_parser("download-sam", help="Download SAM 3.1 + ViTMatte (2 GB, no account)")
+    sub.add_parser("download-videomama", help="Download VideoMaMa (6.3 GB, no account; evaluation only)")
     sub.add_parser("info", help="Machine-readable environment summary (JSON)")
     for name in ("plan", "run", "estimate"):
         sp = sub.add_parser(name)
@@ -292,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         if name in ("run", "estimate"):
             sp.add_argument("--gpu", type=int, default=0)
             sp.add_argument("--engine", choices=list(ENGINES), default="alphagen")
-            sp.add_argument("--prompt", default="person", help="what to key (sam3 engine), comma separated")
+            sp.add_argument("--prompt", default="person", help="what to key (sam3 and videomama engines), comma separated")
             sp.add_argument("--settings-json", default="", help="JSON file with overrides applied after --profile")
             sp.add_argument("--profile", choices=["turbo", "fast", "normal", "high"], default=None,
                             help="speed profile like the GUI Automatic mode (overrides long-side/segment/overlap)")
@@ -309,8 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.cmd == "check":
         return cmd_check(s)
-    if a.cmd == "download-sam":
-        return cmd_download_sam(s)
+    if a.cmd in ("download-sam", "download-videomama"):
+        return cmd_download(s, "sam3" if a.cmd == "download-sam" else "videomama")
     if a.cmd == "info":
         return cmd_info(s)
     if a.cmd == "queue":

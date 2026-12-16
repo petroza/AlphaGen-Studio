@@ -2,9 +2,9 @@
 setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0"
-title AlphaGen Studio - install
+title TN Keyer - install
 echo.
-echo  AlphaGen Studio - complete installation
+echo  TN Keyer - complete installation
 echo  1) libraries + SAM 3.1 models   2) After Effects panel
 echo.
 if /i "%~1"=="auto" ( call "%~dp0setup.bat" auto ) else ( call "%~dp0setup.bat" )

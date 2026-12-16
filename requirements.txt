@@ -1,4 +1,4 @@
-# GUI + video/export prostředí AlphaGen Studio (.venv)
+# GUI + video/export prostředí TN Keyer (.venv)
 # Inference běží v odděleném oficiálním prostředí LTX-2 (vendor/LTX-2/.venv, instaluje setup.bat přes uv).
 PySide6>=6.8
 numpy>=2.0

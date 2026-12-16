@@ -1,4 +1,4 @@
-﻿/* AlphaGen Studio – After Effects panel, ExtendScript side.
+﻿/* TN Keyer – After Effects panel, ExtendScript side.
  * ES3: no JSON object in older hosts → own tiny serializer. All functions return a JSON string. */
 
 function ag_q(s) {
@@ -119,7 +119,7 @@ function ag_folder() {
 /* Vloží výsledek nad původní vrstvu, srovná ho snímek po snímku a nastaví průhlednost.
  * a = {compId, layerId, file, inFrame, fps, kind: "luma" | "rgba"} */
 function agPlaceResult(a) {
-    app.beginUndoGroup('AlphaGen Studio');
+    app.beginUndoGroup('TN Keyer');
     try {
         var comp = ag_findComp(a.compId);
         if (!comp) return ag_err('The composition was closed or deleted.');

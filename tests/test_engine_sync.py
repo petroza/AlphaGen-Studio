@@ -116,3 +116,19 @@ def test_short_clip_padded_to_8n1(media, tmp_path):
     m = cv2.imread(os.path.join(lis.report["outputs"]["matte_png"], files[-1]), cv2.IMREAD_UNCHANGED)
     g = (m.astype(np.float32) / 257.0).astype(np.uint8)
     assert decode_index(np.repeat(g[..., None], 3, axis=2)) == 16
+
+
+@pytest.mark.parametrize("crashes", [1, 2])
+def test_dead_worker_is_restarted_once(media, tmp_path, monkeypatch, crashes):
+    f = tmp_path / "crash.txt"
+    f.write_text(str(crashes))
+    monkeypatch.setenv("AGS_FAKE_CRASH", str(f))
+    eng = make_engine(tmp_path)
+    js = JobSettings(in_frame=0, out_frame=60, segment_frames=49, overlap=8, output_dir=str(tmp_path / "o"), base_name="c")
+    js.export.formats = ["matte_png"]
+    lis = run(eng, media["mp4"], js)
+    eng.shutdown()
+    if crashes == 1:
+        assert lis.error is None and lis.report["frames"] == 60
+    else:
+        assert lis.error and lis.error[1] == "dead"

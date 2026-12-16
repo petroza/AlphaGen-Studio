@@ -9,6 +9,7 @@ musí vrátit masku, jejíž zakódované číslo snímku odpovídá číslu zdr
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -37,6 +38,11 @@ def main():
         if req["cmd"] == "load":
             emit("loaded", seconds=0.0)
         elif req["cmd"] == "run":
+            crash = Path(os.environ.get("AGS_FAKE_CRASH") or "-")  # počet zbývajících pádů
+            left = int(crash.read_text()) if crash.exists() else 0
+            if left:
+                crash.write_text(str(left - 1))
+                os._exit(1)
             w, h = req["cli_width"] // 2, req["cli_height"] // 2
             raw = subprocess.run([FFMPEG, "-v", "error", "-i", req["video"], "-f", "rawvideo", "-pix_fmt", "rgb24",
                                   "pipe:1"], capture_output=True, check=True).stdout

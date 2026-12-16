@@ -1,4 +1,4 @@
-"""Inference worker „SAM 3.1 + ViTMatte“ – běží v prostředí LTX-2 (torch, transformers) jako samostatný proces.
+"""Inference worker „SAM 3.1 + ViTMatte“ a „SAM 3.1 + VideoMaMa“ – běží v prostředí LTX-2 (torch, transformers) jako samostatný proces.
 
 Stejný protokol jako ``worker_main.py`` (JSON řádky s prefixem ``@@AG``), takže engine, cache, resume
 i export zůstávají společné. Postup pro úsek: SAM 3.1 najde a sleduje objekty podle textu („person“),
@@ -52,7 +52,7 @@ def _import_sam3(repo: str, deps: str):
 
 class Worker:
     def __init__(self) -> None:
-        self.sam = self.matte = None
+        self.sam = self.matte = self.vmm = None
 
     # ------------------------------------------------------------------
     def load(self, cfg: dict) -> None:
@@ -61,8 +61,9 @@ class Worker:
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA is not available.")
         t0 = time.time()
-        ckpt, vit = Path(cfg["sam_checkpoint"]), Path(cfg["vitmatte_dir"])
-        for p in (ckpt, vit / "config.json", Path(cfg["sam_repo"]) / "sam3"):
+        ckpt = Path(cfg["sam_checkpoint"])
+        dirs = [Path(cfg[k]) for k in ("vitmatte_dir", "videomama_dir", "svd_vae_dir") if cfg.get(k)]
+        for p in (ckpt, *(d / "config.json" for d in dirs), Path(cfg["sam_repo"]) / "sam3"):
             if not p.exists():
                 raise FileNotFoundError(f"Missing: {p}")
         mb = _import_sam3(cfg["sam_repo"], cfg["sam_deps"])
@@ -97,10 +98,16 @@ class Worker:
         self.sam.use_batched_grounding = batch > 1
         self.sam.postprocess_batch_size = batch
 
-        from transformers import VitMatteForImageMatting
+        if cfg.get("videomama_dir"):
+            from videomama import VideoMaMa
 
-        self.matte = VitMatteForImageMatting.from_pretrained(str(vit), local_files_only=True).cuda().eval()
-        emit("log", level="INFO", message=f"GPU: {torch.cuda.get_device_name(0)}, {total:.1f} GB; SAM 3.1 + ViTMatte")
+            self.vmm = VideoMaMa(cfg["videomama_dir"], cfg["svd_vae_dir"], cfg["sam_deps"])
+        else:
+            from transformers import VitMatteForImageMatting
+
+            self.matte = VitMatteForImageMatting.from_pretrained(str(dirs[0]), local_files_only=True).cuda().eval()
+        emit("log", level="INFO", message=f"GPU: {torch.cuda.get_device_name(0)}, {total:.1f} GB; SAM 3.1 + "
+                                          f"{'VideoMaMa' if self.vmm else 'ViTMatte'}")
         emit("loaded", seconds=round(time.time() - t0, 1))
 
     # ------------------------------------------------------------------
@@ -112,7 +119,7 @@ class Worker:
         with av.open(video) as c:
             return [np.ascontiguousarray(f.to_ndarray(format="rgb24")) for f in c.decode(video=0)]
 
-    def _track(self, frames, prompt: str, threshold: float, rid, done: int, total: int):
+    def _track(self, frames, prompt: str, threshold: float, rid, done: int, span: int):
         """Sjednocená maska všech objektů podle ``prompt`` pro každý snímek (bool H×W)."""
         import numpy as np
         import torch
@@ -132,7 +139,7 @@ class Worker:
                     masks[idx] = m.any(0)
                 n += 1
                 if n % 8 == 0:
-                    emit("frames", id=rid, written=done + n, total=total)
+                    emit("frames", id=rid, written=done + span * n // len(frames), total=len(frames))
         del state
         return masks
 
@@ -171,7 +178,6 @@ class Worker:
     def run(self, req: dict) -> None:
         import numpy as np
         import torch
-        from PIL import Image
 
         if self.sam is None:
             raise RuntimeError("Model is not loaded.")
@@ -190,25 +196,73 @@ class Worker:
         n, half = len(frames), len(frames) // 2
         union = [np.zeros((h, w), bool) for _ in frames]
         for k, prompt in enumerate(prompts):
-            found = self._track(frames, prompt, float(req.get("threshold", 0.5)), req["id"], half * k // len(prompts), n) \
-                if len(prompts) > 1 else self._track(frames, prompt, float(req.get("threshold", 0.5)), req["id"], 0, 2 * n)
+            found = self._track(frames, prompt, float(req.get("threshold", 0.5)), req["id"],
+                                half * k // len(prompts), half // len(prompts))
             hits = sum(bool(m.any()) for m in found)
             if not hits:
                 emit("log", level="WARNING", message=f"SAM 3.1 found nothing for “{prompt}” in this segment.")
             for a, b in zip(union, found):
                 a |= b
+        if self.vmm:
+            self._refine_videomama(frames, union, req, out_dir, half)
+        else:
+            self._refine_vitmatte(frames, union, req, out_dir, half)
+        peak = torch.cuda.max_memory_allocated() / 1024**3
+        (out_dir / "DONE").write_text(json.dumps({"frames": n, "seconds": time.time() - t0}), "utf-8")
+        emit("done", id=req["id"], frames=n, seconds=round(time.time() - t0, 2), peak_vram_gb=round(peak, 2))
+
+    @staticmethod
+    def _save(a, out_dir: Path, i: int) -> None:
+        import numpy as np
+        from PIL import Image
+
+        Image.fromarray(np.round(a * 65535.0).astype(np.uint16)).save(out_dir / f"{i:06d}.png", compress_level=1)
+
+    def _refine_videomama(self, frames, union, req: dict, out_dir: Path, half: int) -> None:
+        import torch
+
+        n = len(frames)
+        total = self.vmm.total_gb
+        small = total < 20
+        if small:  # SAM uvolní kartu, VideoMaMa si bere ~6 GB
+            self.sam.to("cpu")
+        torch.cuda.empty_cache()
+
+        def prog(done: int) -> None:
+            emit("frames", id=req["id"], written=half + done * (n - half) // n, total=n)
+
+        try:
+            # strop paměti: bez něj si konvoluce dekodéru vezmou celou kartu a ve Windows přetečou do RAM (10× pomaleji)
+            if small:
+                torch.cuda.set_per_process_memory_fraction(min(1.0, 6.5 / total))
+            try:
+                al = self.vmm.run(frames, union, int(req.get("model_side", 1024)), True, 42, prog)
+            except torch.OutOfMemoryError:
+                emit("log", level="WARNING", message="VideoMaMa: not enough VRAM within the limit, retrying without it.")
+                torch.cuda.set_per_process_memory_fraction(1.0)
+                al = self.vmm.run(frames, union, int(req.get("model_side", 1024)), True, 42, prog)
+        finally:
+            torch.cuda.set_per_process_memory_fraction(1.0)
+            if small:
+                torch.cuda.empty_cache()
+                self.sam.to("cuda")
+        for i, a in enumerate(al):
+            self._save(a, out_dir, i)
+
+    def _refine_vitmatte(self, frames, union, req: dict, out_dir: Path, half: int) -> None:
+        import torch
+
+        n = len(frames)
+        h, w = frames[0].shape[:2]
         scale = max(w, h) / 1280.0
         r_out = max(2, round(float(req.get("edge_band", 22)) * scale))
         r_in = max(2, round(min(float(req.get("edge_band", 22)) * 0.55, 20) * scale))
         torch.cuda.empty_cache()
         for i, (f, m) in enumerate(zip(frames, union)):
             a = self._refine(f, m, r_in, r_out)
-            Image.fromarray(np.round(a * 65535.0).astype(np.uint16)).save(out_dir / f"{i:06d}.png", compress_level=1)
+            self._save(a, out_dir, i)
             if (i + 1) % 8 == 0:
                 emit("frames", id=req["id"], written=half + (i + 1) * (n - half) // n, total=n)
-        peak = torch.cuda.max_memory_allocated() / 1024**3
-        (out_dir / "DONE").write_text(json.dumps({"frames": n, "seconds": time.time() - t0}), "utf-8")
-        emit("done", id=req["id"], frames=n, seconds=round(time.time() - t0, 2), peak_vram_gb=round(peak, 2))
 
 
 def main() -> None:

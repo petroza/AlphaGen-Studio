@@ -29,6 +29,8 @@ from PySide6.QtWidgets import (
 
 from ..export import FORMAT_LABELS, ExportSettings
 from ..gpu import GpuInfo, MemoryPlan, recommend
+from ..models import ENGINES as ENGINE_NAMES
+from ..models import SAM_ENGINES
 from ..postprocess import MatteSettings
 from ..segmentation import HARD_MAX_FRAMES, RECOMMENDED_MAX_FRAMES, compute_geometry, plan_segments
 from ..video_io import VideoInfo
@@ -43,8 +45,10 @@ MODES = [
 ENGINES = [
     ("alphagen", "AlphaGen", "Best for flying, backlit hair, smoke and sheer fabric. Finds the subject by itself. "
      "Companies with USD 10M+ revenue need a paid license from Lightricks."),
-    ("sam3", "SAM 3.1 + ViTMatte", "About 5× faster, solid subject without holes, calmer edges. Keys what you name below. "
+    ("sam3", "SAM 3.1", "SAM 3.1 + ViTMatte. About 5× faster, solid subject without holes, calmer edges. Keys what you name below. "
      "No license fee or revenue limit (SAM License)."),
+    ("videomama", "VideoMaMa", "SAM 3.1 + VideoMaMa. SAM finds what you name below, a video model draws the fine edge from several "
+     "frames at once. For testing only – companies with USD 1M+ revenue need a paid license from Stability AI."),
 ]
 RESOLUTIONS = [("Full (up to 1920×1088)", 0), ("1280 px", 1280), ("1024 px", 1024),
                ("960 px", 960), ("768 px", 768), ("640 px", 640), ("512 px", 512)]
@@ -359,7 +363,7 @@ class SettingsPanel(QWidget):
 
     def max_segment(self) -> int:
         """Nejdelší úsek, který se na zvolené kartě vejde (ověřené limity, viz gpu.recommend)."""
-        if self.engine == "sam3":
+        if self.engine in SAM_ENGINES:
             return 121
         plan = self._recommended
         if not (plan and plan.feasible and plan.recommended_segment):
@@ -381,7 +385,7 @@ class SettingsPanel(QWidget):
 
     def set_mode(self, mode: str) -> None:
         self.mode = mode
-        sam = self.engine == "sam3"
+        sam = self.engine in SAM_ENGINES
         self.row_prompt.setVisible(sam)
         for k, b in self.mode_buttons.items():
             b.setChecked(k == mode)
@@ -390,7 +394,7 @@ class SettingsPanel(QWidget):
         self.g_model.setVisible(expert or len(self.gpus) > 1)
         for r in (self.row_quant, self.row_offload, self.row_vae, self.row_seed):
             r.setVisible(expert and not sam)
-        self.row_sam_edge.setVisible(sam)
+        self.row_sam_edge.setVisible(self.engine == "sam3")
         self.gpu_note.setVisible(expert and not sam)
         self.g_res.setVisible(expert)
         self.plan_label.setVisible(not auto)
@@ -415,7 +419,7 @@ class SettingsPanel(QWidget):
         _, name, cap, ov, tf, desc = PROFILES[PROFILE_KEYS.index(key)]
         self.profile_desc.setText(desc)
         plan = self._recommended
-        if self.engine != "sam3" and plan and plan.recommended_long_side and plan.recommended_long_side < 1920:
+        if self.engine not in SAM_ENGINES and plan and plan.recommended_long_side and plan.recommended_long_side < 1920:
             cap = min(cap or plan.recommended_long_side, plan.recommended_long_side)
         self._loading = True
         try:
@@ -522,8 +526,8 @@ class SettingsPanel(QWidget):
         self.planChanged.emit()
 
     def resolved_vae(self) -> str:
-        if self.engine == "sam3":
-            return "sam3"
+        if self.engine in SAM_ENGINES:
+            return self.engine
         v = self.vae.currentData()
         if v != "auto":
             return v
@@ -545,7 +549,7 @@ class SettingsPanel(QWidget):
         g = self.current_gpu()
         plan = self._recommended
         name = PROFILES[PROFILE_KEYS.index(self.profile)][1] if self.profile in PROFILE_KEYS else "Custom"
-        sam = self.engine == "sam3"
+        sam = self.engine in SAM_ENGINES
         lines = [
             f"<b>Speed:</b> {name}",
             f"<b>Matte:</b> {geo.work_w}×{geo.work_h}"
@@ -554,7 +558,7 @@ class SettingsPanel(QWidget):
             f"<b>Compute:</b> {len(segs)} segment(s) of ≤{self.seg_len.value()} frames"
             + (", transitions smoothly blended" if self.overlap.value() and len(segs) > 1 else ""),
             f"<b>GPU:</b> {g.name if g else 'not found'}"
-            + (" – SAM 3.1 + ViTMatte" if sam else f" – {'model streamed from RAM' if plan.offload != 'none' else 'model fully in VRAM'}, "
+            + (f" – {ENGINE_NAMES[self.engine]}" if sam else f" – {'model streamed from RAM' if plan.offload != 'none' else 'model fully in VRAM'}, "
                f"{'full bf16 precision' if not plan.quantization else 'FP8 precision'}, "
                f"{'lightweight' if self.resolved_vae() == 'conv' else 'accurate'} decoder" if plan else ""),
             "<b>Refinement:</b> edge anti-flicker only – otherwise the exact model output",

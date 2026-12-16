@@ -1,6 +1,6 @@
 @echo off
 setlocal EnableExtensions
-rem AlphaGen Studio - panel do After Effects (2023 a novejsi). Bez prav spravce: instaluje do profilu uzivatele.
+rem TN Keyer - panel do After Effects (2023 a novejsi). Bez prav spravce: instaluje do profilu uzivatele.
 rem   install.bat            podepsany panel z AlphaGenStudio-AE.zxp (firemni PC, bez vyvojarskeho rezimu)
 rem   install.bat dev        nepodepsana kopie slozky panel\ (jen kdyz je zapnuty PlayerDebugMode)
 rem   install.bat uninstall  odebere panel
@@ -12,7 +12,7 @@ set "SYS=%SystemRoot%\System32"
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 
 echo.
-echo  AlphaGen Studio - After Effects panel
+echo  TN Keyer - After Effects panel
 echo  -------------------------------------
 
 "%SYS%\tasklist.exe" /FI "IMAGENAME eq AfterFX.exe" 2>nul | "%SYS%\find.exe" /I "AfterFX.exe" >nul && (
@@ -50,17 +50,17 @@ if /I "%~1"=="dev" (
   echo  Installed signed panel.
 )
 
-rem kde je AlphaGen Studio (panel ho spousti) - slozka nad after_effects\
+rem kde je TN Keyer (panel ho spousti) - slozka nad after_effects\
 if not exist "%CFG%" mkdir "%CFG%"
 > "%CFG%\root.txt" echo %ROOT%
-echo  AlphaGen Studio folder: %ROOT%
+echo  TN Keyer folder: %ROOT%
 if not exist "%ROOT%\.venv\Scripts\python.exe" (
   echo.
-  echo  ! AlphaGen Studio itself is not set up yet - run "%ROOT%\setup.bat" and download the models
+  echo  ! TN Keyer itself is not set up yet - run "%ROOT%\setup.bat" and download the models
   echo    in start.bat ^> Models. The panel needs it to compute mattes.
 )
 echo.
-echo  Done. Start After Effects ^> Window ^> Extensions ^> AlphaGen Studio.
+echo  Done. Start After Effects ^> Window ^> Extensions ^> TN Keyer.
 echo.
 if /I not "%~2"=="quiet" pause
 exit /b 0

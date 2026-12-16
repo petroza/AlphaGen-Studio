@@ -40,7 +40,8 @@ class ModelFile:
 
     @property
     def subdir(self) -> str:
-        return {BASE_REPO: "ltx-2.5", ALPHA_REPO: "alpha-gen", SAM_REPO: "sam3", VIT_REPO: "vitmatte"}.get(
+        return {BASE_REPO: "ltx-2.5", ALPHA_REPO: "alpha-gen", SAM_REPO: "sam3", VIT_REPO: "vitmatte",
+                VMM_REPO: "videomama", SVD_REPO: "svd"}.get(
             self.repo, "other")
 
     def url(self) -> str:
@@ -85,7 +86,21 @@ SAM3: list[ModelFile] = [
               "b2521bcc4b719fb24611c39605b6642162fd7502e69b3cc846506ca921757b41"),
     ModelFile("vitmatte_config", VIT_REPO, "config.json", "ViTMatte config", 783),
 ]
-ENGINES = {"alphagen": "AlphaGen (LTX-2.5)", "sam3": "SAM 3.1 + ViTMatte"}
+# Třetí engine „SAM 3.1 + VideoMaMa“ – bez účtu, ale jen na zkoušení: Stability AI Community License
+# (komerčně od obratu 1 mil. USD placená), autoři VideoMaMa svůj kód uvolnili jen nekomerčně.
+VMM_REPO = "SammyLim/VideoMaMa"
+SVD_REPO = "stabilityai/stable-video-diffusion-img2vid-xt"
+VIDEOMAMA: list[ModelFile] = [
+    ModelFile("videomama_unet", VMM_REPO, "unet/diffusion_pytorch_model.safetensors", "VideoMaMa UNet", 6_098_728_544,
+              "f2442bf16ededad25c1c272ae7535b6411c43cee5c27b012bb6f7fda72d07b8c"),
+    ModelFile("videomama_unet_config", VMM_REPO, "unet/config.json", "VideoMaMa UNet config", 937),
+    ModelFile("svd_vae", SVD_REPO, "vae/diffusion_pytorch_model.fp16.safetensors",
+              "Stable Video Diffusion VAE (fp16)", 195_531_910,
+              "af602cd0eb4ad6086ec94fbf1438dfb1be5ec9ac03fd0215640854e90d6463a3"),
+    ModelFile("svd_vae_config", SVD_REPO, "vae/config.json", "Stable Video Diffusion VAE config", 607),
+]
+ENGINES = {"alphagen": "AlphaGen (LTX-2.5)", "sam3": "SAM 3.1 + ViTMatte", "videomama": "SAM 3.1 + VideoMaMa"}
+SAM_ENGINES = ("sam3", "videomama")  # postavu hledá SAM 3.1 podle textu
 
 
 class ModelError(RuntimeError):
@@ -98,6 +113,7 @@ class ModelManager:
         self.files = [ModelFile(**asdict(f)) for f in REQUIRED]
         self.optional = [ModelFile(**asdict(f)) for f in OPTIONAL]
         self.sam_files = [ModelFile(**asdict(f)) for f in SAM3]
+        self.vmm_files = [ModelFile(**asdict(f)) for f in VIDEOMAMA]
         self._load_manifest_cache()
 
     def has_conv_vae(self) -> bool:
@@ -119,11 +135,18 @@ class ModelManager:
         return Path(self.settings.models_dir) / f.subdir / f.path_in_repo
 
     def files_for(self, engine: str) -> list[ModelFile]:
+        if engine == "videomama":
+            return [self.sam_files[0], *self.vmm_files]
         return self.sam_files if engine == "sam3" else self.files
 
     def sam_paths(self) -> dict[str, str]:
         return {"sam_checkpoint": str(self.path_for(self.sam_files[0])),
                 "vitmatte_dir": str(self.path_for(self.sam_files[1]).parent)}
+
+    def videomama_paths(self) -> dict[str, str]:
+        return {"sam_checkpoint": str(self.path_for(self.sam_files[0])),
+                "videomama_dir": str(self.path_for(self.vmm_files[0]).parent),
+                "svd_vae_dir": str(self.path_for(self.vmm_files[2]).parent)}
 
     def paths(self) -> dict[str, str]:
         return {f.key: str(self.path_for(f)) for f in self.files}

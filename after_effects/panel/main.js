@@ -1,4 +1,4 @@
-/* AlphaGen Studio – After Effects panel (CEP, Node enabled).
+/* TN Keyer – After Effects panel (CEP, Node enabled).
  * Spouští `python -m alphagen_studio.cli run … --json-events` z nainstalovaného AlphaGen Studia
  * a výsledek vloží do kompozice přes host.jsx. */
 (function () {
@@ -38,7 +38,8 @@
   };
   var ENGINE_HINT = {
     alphagen: 'Finest flying hair, smoke, sheer fabric. Slower.',
-    sam3: 'About 5× faster, solid subject, calm edges. Free for commercial use.'
+    sam3: 'About 5× faster, solid subject, calm edges. Free for commercial use.',
+    videomama: 'SAM 3.1 finds the subject, a video model draws the edge. Testing only (license).'
   };
   var PROFILE_TEMPORAL = { turbo: 0.3, fast: 0.3, normal: 0.3, high: 0.5 };
   var EXTRA_FORMATS = { preview: 'Preview MP4 (QC)', matte_png: 'Alpha matte – PNG 16-bit', matte_mov: 'Alpha matte – ProRes 422 HQ',
@@ -66,7 +67,7 @@
     });
   }
 
-  // ------------------------------------------------------------------ AlphaGen Studio
+  // ------------------------------------------------------------------ TN Keyer
   function isRoot(dir) {
     try { return !!dir && fs.existsSync(path.join(dir, 'alphagen_studio', 'cli.py')); } catch (e) { return false; }
   }
@@ -248,9 +249,9 @@
     $('profileHint').textContent = PROFILE_HINT[state.profile] || '';
     setSeg('engineSeg', state.engine, function (v) { state.engine = v; save(); applyMode(); });
     $('engineHint').textContent = ENGINE_HINT[state.engine] || '';
-    var sam = state.engine === 'sam3';
+    var sam = state.engine !== 'alphagen';
     $('promptRow').classList.toggle('hide', !sam);
-    $('samEdgeRow').classList.toggle('hide', !sam);
+    $('samEdgeRow').classList.toggle('hide', state.engine !== 'sam3');
     ['quantization', 'offload', 'vae', 'seed'].forEach(function (id) { $(id).parentNode.classList.toggle('hide', sam); });
     var simple = state.mode !== 'auto', expert = state.mode === 'expert';
     Array.prototype.forEach.call(document.querySelectorAll('.adv-simple'), function (e) { e.classList.toggle('hide', !simple); });
@@ -409,7 +410,7 @@
     $('stage').textContent = prefix + (quick ? 'Quick test – ' : '') + l.name;
     $('detail').textContent = (b - a) + ' frames';
     $('barFill').style.width = '0%';
-    log('▶ ' + l.name + ' – frames ' + a + '–' + (b - 1) + (quick ? ' (quick test, Turbo, ' : ' (' + state.profile + ', ') + (state.engine === 'sam3' ? 'SAM 3.1: ' + state.prompt : 'AlphaGen') + ')');
+    log('▶ ' + l.name + ' – frames ' + a + '–' + (b - 1) + (quick ? ' (quick test, Turbo, ' : ' (' + state.profile + ', ') + (state.engine === 'alphagen' ? 'AlphaGen' : (state.engine === 'sam3' ? 'SAM 3.1: ' : 'VideoMaMa: ') + state.prompt) + ')');
     var result = null, failure = null, phase = '';
     return runCli(args, function (ev) {
       if (ev.ev === 'stage') { phase = ev.text; $('stage').textContent = prefix + ev.text; log('▸ ' + ev.text); }
@@ -425,7 +426,7 @@
       try { fs.unlinkSync(cfg); } catch (e) { /* nic */ }
       if (cancelled) throw new Error('Cancelled.');
       if (failure) throw new Error(failure.message + (failure.suggestions && failure.suggestions.length ? '\n→ ' + failure.suggestions.join('\n→ ') : ''));
-      if (!result) throw new Error('AlphaGen ended without a result (code ' + r.code + '). ' + (r.err || '').split('\n').slice(-4).join(' '));
+      if (!result) throw new Error('TN Keyer ended without a result (code ' + r.code + '). ' + (r.err || '').split('\n').slice(-4).join(' '));
       var file = result.outputs && result.outputs[main];
       return evalHost('agPlaceResult(' + JSON.stringify({ compId: l.compId, layerId: l.layerId, file: file, inFrame: a,
         fps: l.fps, kind: kind }) + ')').then(function (res) {
@@ -438,8 +439,8 @@
 
   function start(quick) {
     msg('');
-    if (!ROOT) { msg('AlphaGen Studio was not found. Run install.bat from the AlphaGen Studio folder, or set it in Log → AlphaGen folder….', 'err'); return; }
-    if (INFO && !engineOk(state.engine)) { msg('Models for this engine are missing – Log → Open app → Models (SAM 3.1 is 2 GB, no account needed).', 'err'); return; }
+    if (!ROOT) { msg('TN Keyer was not found. Run install.bat from the TN Keyer folder, or set it in Log → TN Keyer folder….', 'err'); return; }
+    if (INFO && !engineOk(state.engine)) { msg('Models for this engine are missing – Log → Open app → Models (SAM 3.1 is 2 GB, VideoMaMa 6.3 GB, no account needed).', 'err'); return; }
     evalHost('agGetSelection()').then(function (sel) {
       selection = sel; describeLayers(sel);
       if (!sel.ok) { msg(sel.error, 'err'); return; }
@@ -480,7 +481,7 @@
   function checkEnv() {
     ROOT = findRoot();
     if (!ROOT) {
-      $('envDot').className = 'dot err'; $('envText').textContent = 'AlphaGen Studio not found';
+      $('envDot').className = 'dot err'; $('envText').textContent = 'TN Keyer not found';
       return;
     }
     $('envText').textContent = 'checking GPU & models…';
@@ -488,7 +489,7 @@
       scheduleEstimate();
       if (!INFO) {
         $('envDot').className = 'dot err';
-        $('envText').textContent = 'AlphaGen not installed (run setup.bat)';
+        $('envText').textContent = 'TN Keyer not installed (run setup.bat)';
         log('info failed: ' + (r.err || '').slice(-500), 'ERROR');
         return;
       }
@@ -496,16 +497,16 @@
       var gsel = $('gpu'); gsel.innerHTML = '';
       INFO.gpus.forEach(function (x) { var o = document.createElement('option'); o.value = x.index; o.textContent = x.label; gsel.appendChild(o); });
       gsel.value = state.gpu;
-      var other = state.engine === 'sam3' ? 'alphagen' : 'sam3';
-      if (!engineOk(state.engine) && engineOk(other)) { state.engine = other; save(); applyMode(); }  // stažený jen jeden engine
-      var anyOk = engineOk('alphagen') || engineOk('sam3');
+      var other = ['sam3', 'alphagen', 'videomama'].filter(engineOk)[0];
+      if (!engineOk(state.engine) && other) { state.engine = other; save(); applyMode(); }  // stažený jen jeden engine
+      var anyOk = !!other;
       var ok = anyOk && INFO.env_ok && INFO.gpus.length && INFO.ffmpeg;
       $('envDot').className = 'dot ' + (ok ? 'ok' : 'warn');
       $('envText').textContent = ok ? (g ? g.label.replace(/^\[\d+\]\s*/, '').replace(/\s*\(.*\)$/, '') : '') + ' · v' + INFO.version
         : !INFO.gpus.length ? 'No NVIDIA GPU' : !anyOk ? 'Models missing' : 'Environment incomplete';
       $('envText').title = ROOT + '\nRAM ' + INFO.ram_free_gb + ' / ' + INFO.ram_total_gb + ' GB free' +
-        '\nAlphaGen: ' + (engineOk('alphagen') ? 'ready' : 'models not downloaded') + '\nSAM 3.1: ' + (engineOk('sam3') ? 'ready' : 'not installed');
-      log('AlphaGen Studio ' + INFO.version + ' at ' + ROOT);
+        '\nAlphaGen: ' + (engineOk('alphagen') ? 'ready' : 'models not downloaded') + '\nSAM 3.1: ' + (engineOk('sam3') ? 'ready' : 'not installed') + '\nVideoMaMa: ' + (engineOk('videomama') ? 'ready' : 'not downloaded');
+      log('TN Keyer ' + INFO.version + ' at ' + ROOT);
     });
   }
 
@@ -520,11 +521,11 @@
   $('cancelBtn').onclick = function () { cancelled = true; $('stage').textContent = 'Cancelling…'; killChild(); };
   $('openOut').onclick = function () { if (lastOutDir) cp.spawn('explorer.exe', [lastOutDir], { detached: true }); };
   $('locate').onclick = function () {
-    var r = window.cep.fs.showOpenDialogEx(false, true, 'AlphaGen Studio folder (contains start.bat)', ROOT || '');
+    var r = window.cep.fs.showOpenDialogEx(false, true, 'TN Keyer folder (contains start.bat)', ROOT || '');
     if (r && r.data && r.data[0]) {
       var d = decodeURIComponent(r.data[0].replace(/^file:\/{2,3}/, ''));
-      if (isRoot(d)) { state.root = d; save(); checkEnv(); msg('AlphaGen Studio: ' + d, 'ok'); }
-      else msg('That folder does not contain AlphaGen Studio (alphagen_studio\\cli.py).', 'err');
+      if (isRoot(d)) { state.root = d; save(); checkEnv(); msg('TN Keyer: ' + d, 'ok'); }
+      else msg('That folder does not contain TN Keyer (alphagen_studio\\cli.py).', 'err');
     }
   };
   $('openApp').onclick = function () {

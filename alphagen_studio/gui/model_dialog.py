@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from ..models import ALPHA_REPO, BASE_REPO, HF, ModelError, ModelManager
+from ..models import ALPHA_REPO, BASE_REPO, ENGINES, HF, ModelError, ModelManager
 from .widgets import dim_label
 
 
@@ -52,9 +52,17 @@ class ModelDialog(QDialog):
             "(SAM License by Meta – no military use; ViTMatte Apache 2.0)."), 1)
         self.sam_btn = QPushButton()
         self.sam_btn.setObjectName("Primary")
-        self.sam_btn.clicked.connect(self._download_sam)
+        self.sam_btn.clicked.connect(lambda: self._download_free("sam3"))
         srow.addWidget(self.sam_btn)
         lay.addLayout(srow)
+        vrow = QHBoxLayout()
+        vrow.addWidget(dim_label(
+            "<b>SAM 3.1 + VideoMaMa</b> – 6.3 GB, no account needed. Powered by Stability AI. ⚠ For testing only: Stability AI Community License, "
+            "companies with USD 1M+ annual revenue need a paid license for production use."), 1)
+        self.vmm_btn = QPushButton()
+        self.vmm_btn.clicked.connect(lambda: self._download_free("videomama"))
+        vrow.addWidget(self.vmm_btn)
+        lay.addLayout(vrow)
         lay.addWidget(dim_label(
             "<b>AlphaGen</b> – the official Lightricks files are required (~67.5 GB in total). The repositories are gated: sign in to "
             "Hugging Face, open both pages below, accept the LTX-2.x Community License and create a token "
@@ -134,7 +142,7 @@ class ModelDialog(QDialog):
 
     # ------------------------------------------------------------------
     def refresh(self) -> None:
-        st = self.mm.status("sam3") + self.mm.status()
+        st = self.mm.status("sam3") + self.mm.status("videomama")[1:] + self.mm.status()
         self.table.setRowCount(len(st))
         for r, s in enumerate(st):
             if s["size_ok"]:
@@ -156,6 +164,9 @@ class ModelDialog(QDialog):
         sam = self.mm.total_missing_bytes("sam3")
         self.sam_btn.setText("SAM 3.1: ✔ downloaded" if not sam else f"Download SAM 3.1 ({sam / 1024**3:.1f} GB)")
         self.sam_btn.setEnabled(bool(sam))
+        vmm = self.mm.total_missing_bytes("videomama")
+        self.vmm_btn.setText("VideoMaMa: ✔ downloaded" if not vmm else f"Download VideoMaMa ({vmm / 1024**3:.1f} GB)")
+        self.vmm_btn.setEnabled(bool(vmm))
         missing = self.mm.total_missing_bytes()
         self.status.setText("AlphaGen models are ready." if not missing else
                             f"AlphaGen: {missing / 1024**3:.1f} GB left to download.")
@@ -179,7 +190,7 @@ class ModelDialog(QDialog):
         return tok
 
     def _busy(self, on: bool) -> None:
-        for b in (self.sam_btn, self.dl_btn, self.conv_btn, self.find_btn, self.sha_btn):
+        for b in (self.sam_btn, self.vmm_btn, self.dl_btn, self.conv_btn, self.find_btn, self.sha_btn):
             b.setEnabled(not on)
         self.stop_btn.setEnabled(on)
 
@@ -213,16 +224,16 @@ class ModelDialog(QDialog):
         self.thread = threading.Thread(target=work, daemon=True)
         self.thread.start()
 
-    def _download_sam(self) -> None:
+    def _download_free(self, engine: str) -> None:
         self.cancel.clear()
         self._busy(True)
 
         def work():
             try:
-                for f in self.mm.missing("sam3"):
+                for f in self.mm.missing(engine):
                     self.bridge.status.emit(f"Downloading {f.filename} …")
                     self.mm.download(f, None, lambda k, d, t, sp: self.bridge.progress.emit(k, d, t, sp), self.cancel)
-                self.bridge.done.emit(True, "SAM 3.1 + ViTMatte downloaded.")
+                self.bridge.done.emit(True, f"{ENGINES[engine]} downloaded.")
             except Exception as exc:  # noqa: BLE001
                 self.bridge.done.emit(False, str(exc))
 

@@ -74,7 +74,7 @@ def main() -> None:
     cv2.imwrite(out, (np.concatenate(rows, 0)[..., ::-1] * 255).astype(np.uint8))
     print(f"snímků {n}: MAE alfy {np.mean(maes):.4f} (max {np.max(maes):.4f}), "
           f"IoU {np.mean(ious):.4f} (min {np.min(ious):.4f})")
-    print("obrázek: vstup | reference Lightricks | AlphaGen Studio | rozdíl ->", out)
+    print("obrázek: vstup | reference Lightricks | TN Keyer | rozdíl ->", out)
 
 
 if __name__ == "__main__":
