@@ -2,22 +2,40 @@
 
 *(formerly AlphaGen Studio – internal folder and package names are unchanged, so updates keep your settings and models)*
 
-AI background removal for video – no green screen – using the official
-**Lightricks LTX-2.5 AlphaGen (IC-LoRA)** model. A standalone Windows desktop app
-(PySide6 GUI + local inference worker). **No ComfyUI, no cloud** – inference runs on your NVIDIA GPU
-with the official [`ltx_pipelines`](https://github.com/Lightricks/LTX-2) code.
+AI background removal for video – no green screen needed. One Windows desktop app, **three engines**:
+**AlphaGen** (Lightricks LTX-2.5), **SAM 3.1 + ViTMatte** and **SAM 3.1 + VideoMaMa**, plus an After Effects panel.
+**No ComfyUI, no cloud** – everything runs on your NVIDIA GPU.
 
 The model produces an **alpha matte**; it is applied to the **original RGB** – the image of the
 person is never re-generated.
 
-![TN Keyer](docs/hero_before_after.png)
+![TN Keyer – Before / After](docs/app_before_after.png)
 
-*Before / After view of a real AlphaGen key computed on an RTX 4070 Ti – backlit hair, no green screen
-(example footage: Lightricks AlphaGen model card).*
+*Before / After in the app: only the presenter and his microphone, SAM 3.1, RTX 4070 Ti.*
 
-| Automatic mode | Expert mode | Batch queue |
-|---|---|---|
-| ![Automatic](docs/settings_automatic.png) | ![Expert](docs/settings_expert.png) | ![Queue](docs/queue.png) |
+### Pick what to key, right in the picture
+
+![Pick and Only picks](docs/app_pick.png)
+
+*One box around the presenter, one click on the microphone, one on its handle. **Only picks** leaves out everyone
+walking behind him. The selection is tracked through the shot.*
+
+![Three engines on one shot](docs/results_presenter.jpg)
+
+*The same frame with all three engines. AlphaGen chooses the subject itself and has no Pick – here it left the
+microphone see-through.*
+
+![Backpack added with one box](docs/results_backpack.jpg)
+
+*The name "person" missed the backpack; one box on one frame added it for the whole tested section (203 frames, 4K source).*
+
+| Automatic mode | Expert mode |
+|---|---|
+| ![Automatic](docs/settings_automatic.png) | ![Expert](docs/settings_expert.png) |
+
+**Batch queue**
+
+![Queue](docs/queue.png)
 
 ---
 
