@@ -9,6 +9,10 @@ def main() -> int:
     from .logging_setup import setup_logging
 
     setup_logging()
+    if sys.platform == "win32":  # vlastní ikona na hlavním panelu (ne ikona Pythonu) a spojení s připnutým zástupcem
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("petroza.TNKeyer")
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
