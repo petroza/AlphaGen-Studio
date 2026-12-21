@@ -42,6 +42,7 @@ from .video_io import FFmpegWriter, FrameReader, VideoError, VideoInfo, normaliz
 
 log = get_logger("engine")
 ENGINE_VERSION = 1
+PICKS_VERSION = 2  # 2: rámeček, ze kterého SAM vzal jen část, se zopakuje s body uprostřed
 
 
 @dataclass
@@ -77,7 +78,7 @@ class JobSettings:
             **({"vae": self.vae} if self.vae != "diffvae" else {}),
             **({"sam": [self.sam_prompt.strip().lower(), self.sam_edge]} if self.engine == "sam3" else {}),
             **({"videomama": self.sam_prompt.strip().lower()} if self.engine == "videomama" else {}),
-            **({"picks": self.picks} if self.picks and self.engine in SAM_ENGINES else {}),
+            **({"picks": self.picks, "picks_v": PICKS_VERSION} if self.picks and self.engine in SAM_ENGINES else {}),
         }
 
     def to_dict(self) -> dict:

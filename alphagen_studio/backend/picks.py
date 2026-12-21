@@ -65,6 +65,36 @@ def removed(masks: dict[str, np.ndarray], keep: set[str]) -> np.ndarray | None:
     return np.logical_or.reduce(gone) if gone else None
 
 
+BOX_MIN_FILL = 0.33  # postava v těsném rámečku ho vyplní ~45–70 %; méně = SAM vzal jen část (třeba obličej)
+
+
+def _add_points(sam, state, st, t: int, points: list, labels: list):
+    """Zadá body/rámeček. Samotný rámeček SAM 3.1 občas vyhodnotí jako jeho malou část (jen obličej) –
+    pak zadání zopakuje s třemi body uprostřed rámečku. Vrací stav trackeru, který platí."""
+    import torch
+
+    def add(st, pts, lab):
+        return sam.tracker.add_new_points(inference_state=st, frame_idx=t, obj_id=1,
+                                          points=torch.tensor(pts, dtype=torch.float32),
+                                          labels=torch.tensor(lab, dtype=torch.int32),
+                                          clear_old_points=True, rel_coordinates=True, use_prev_mem_frame=False)
+
+    res = add(st, points, labels)
+    if labels[:2] != [2, 3]:
+        return st
+    (x0, y0), (x1, y1) = points[0], points[1]
+    m = res[-1][0, 0] > 0
+    h, w = m.shape
+    box = m[int(y0 * h):max(int(y1 * h), int(y0 * h) + 1), int(x0 * w):max(int(x1 * w), int(x0 * w) + 1)]
+    if float(box.float().mean()) >= BOX_MIN_FILL:
+        return st
+    cx = (x0 + x1) / 2
+    col = [[cx, y0 + (y1 - y0) * f] for f in (0.25, 0.5, 0.75)]
+    st = sam._init_new_sam2_state(state)
+    add(st, points[:2] + col + points[2:], labels[:2] + [1, 1, 1] + labels[2:])
+    return st
+
+
 def track(sam, frames: list[np.ndarray], seeds: list[dict], progress=None) -> dict[str, np.ndarray]:
     """``seeds``: {"id", "frame", "points": [[x, y]…] 0–1, "labels": [1/0…]} nebo {"id", "frame", "mask": H×W bool}."""
     import torch
@@ -86,10 +116,7 @@ def track(sam, frames: list[np.ndarray], seeds: list[dict], progress=None) -> di
                     continue  # věc na hranici úseku není vidět
                 trk.add_new_masks(st, t, [1], torch.from_numpy(np.ascontiguousarray(s["mask"]))[None])
             else:
-                trk.add_new_points(inference_state=st, frame_idx=t, obj_id=1,
-                                   points=torch.tensor(s["points"], dtype=torch.float32),
-                                   labels=torch.tensor(s["labels"], dtype=torch.int32),
-                                   clear_old_points=True, rel_coordinates=True, use_prev_mem_frame=False)
+                st = _add_points(sam, state, st, t, s["points"], s["labels"])
             trk.propagate_in_video_preflight(st, run_mem_encoder=True)
             live.append((s["id"], t, st))
         if not live:

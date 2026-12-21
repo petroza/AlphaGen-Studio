@@ -5,5 +5,5 @@ Bez ComfyUI: GUI (PySide6) + lokální inference worker, který volá přímo
 oficiální balíček ``ltx_pipelines`` z repozitáře Lightricks/LTX-2.
 """
 
-__version__ = "1.5.1"
+__version__ = "1.5.2"
 APP_NAME = "TN Keyer"
